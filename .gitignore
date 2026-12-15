@@ -1,0 +1,16 @@
+# build output and compiled programs
+build/
+build_arm/
+fc/build/
+fc/build_arm/
+fc/test_*
+fc/demo_*
+fc/try_mix
+fc/viewer/viewer
+fc/viewer/test_*
+# backups and archives
+*.bak*
+*.zip
+*.part
+*.ppm
+__pycache__/

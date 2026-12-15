@@ -1,0 +1,568 @@
+// flight_viewer: the drone is flown by the REAL flight code (Flight), running in lockstep with the simulator.
+// You hold keys like a stick; the attitude loop, rate loop and mixer do the rest.
+#include <GLFW/glfw3.h>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+#include "baro_height.h"
+#include "camera.h"
+#include "draw.h"
+#include "flight.h"
+#include "lockstep.h"
+#include "mag_heading.h"
+#include "drone_draw.h"
+#include "menu.h"
+#include "gui.h"
+#include "vehicle_panel.h"
+#include "plots.h"
+#include "flight_panel.h"
+#include "hud.h"
+#include "neon.h"
+#include "pages.h"
+#ifdef HAVE_MAVLINK
+#include "mav_vehicle.h"
+#include "param_table.h"
+#include "sim_extras.h"
+#include "udp_transport.h"
+#endif
+#include "vehicle_knobs.h"
+
+#ifndef CFG_PATH
+#define CFG_PATH "../config/vehicle.cfg"
+#endif
+#ifndef SIM_CFG_PATH
+#define SIM_CFG_PATH "../config/sim_sensors.cfg"
+#endif
+
+// the metal field to come back to when it was zero: the file's own, or 1 uT along x if the file has none
+static Vec3 metal_scale_start(const MagParams& file) {
+    return (file.hard_iron_ut.x != 0 || file.hard_iron_ut.y != 0 || file.hard_iron_ut.z != 0) ? file.hard_iron_ut : Vec3{1, 0, 0};
+}
+
+static Keys read_keys(GLFWwindow* win) {           // camera keys
+    auto down = [&](int key) { return glfwGetKey(win, key) == GLFW_PRESS; };
+    Keys k;
+    k.forward = down(GLFW_KEY_W);   k.back = down(GLFW_KEY_S);
+    k.left = down(GLFW_KEY_A);      k.right = down(GLFW_KEY_D);
+    k.up = down(GLFW_KEY_R);        k.down = down(GLFW_KEY_F);
+    k.turn_left = down(GLFW_KEY_LEFT);  k.turn_right = down(GLFW_KEY_RIGHT);
+    k.look_up = down(GLFW_KEY_UP);      k.look_down = down(GLFW_KEY_DOWN);
+    return k;
+}
+
+int main(int argc, char** argv) {
+    Cfg cfg(argc > 1 ? argv[1] : CFG_PATH);         // stops with a clear message if the file is missing
+    QuadParams qp = QuadParams::from_cfg(cfg);
+    Params fp;  fp.hover_throttle = hover_throttle(cfg);  fp.mixer = make_mixer(qp.x, qp.y, qp.spin);
+    fp.est.tilt_gain = 0;  fp.est.bias_gain = 0;    // gyro-only estimator for now (see the notes: the normal one is fooled in tilted flight)
+#ifdef HAVE_MAVLINK
+    params_load(fp, FLIGHT_PARAMS_PATH);            // numbers saved from the ground station
+#endif
+
+    const double R2D = 180.0 / 3.14159265358979;
+    Cfg sim_cfg(SIM_CFG_PATH);
+    RunSetup rs = RunSetup::from_cfgs(cfg, sim_cfg);
+    fp.mag_mount = rs.mag_mount;                    // compass: the same mount and calibration the flight code reads from vehicle.cfg
+    SensorParams imu_cfg = rs.sensors;              // the IMU numbers of your files: used only while the menu line IMU / IN FLIGHT is ON
+    double imu_on = 0;                              // 0 = the drone flies with perfect IMU numbers (the default: the estimator is gyro-only)
+    rs.sensors = SensorParams{};                    // the viewer flies with perfect sensors for now (gyro-only estimator)
+    const double LOOP = 1.0 / rs.loop_hz;           // one flight tick (2.5 ms at 400 Hz)
+    const double STICK = 15.0 / R2D;                // a held roll or pitch key asks for 15 degrees
+
+    // The barometer panel (bottom left): what the simulated chip says, turned into a height by the flight-side reader.
+    // The drone starts 3 m up and the reader learns "height 0" from its first readings, so both lines are metres relative to the start.
+    // Keys 1/2 noise, 3/4 wander, 5/6 delay, 9 = your file's numbers, 7 prints them, 8 hides the panel. A change restarts the run.
+    // (The flight code does not use the barometer yet: this shows what it WOULD read.)
+    const BaroParams baro_from_file = rs.baro;
+    const double baro_slope = atmosphere::pressure_at(0, rs.baro.ground_pa) - atmosphere::pressure_at(1, rs.baro.ground_pa);   // Pa per metre
+    const double START_HEIGHT = 3.0;
+    fp.hover_throttle = hover_throttle(qp, START_HEIGHT);   // the air 3 m up is a touch thinner than at sea level
+    struct BaroPt { float t, truth, reading; };
+    std::vector<BaroPt> baro_pts;
+    BaroHeight baro_reader;
+    uint64_t baro_last_t = 0;
+    bool show_baro = true;
+    auto baro_up   = [](double& v, double floor_value) { v = v <= 0 ? floor_value : v * 1.5; };
+    auto baro_down = [](double& v, double floor_value) { v /= 1.5; if (v < floor_value) v = 0; };
+
+    // The compass panel (bottom middle): the heading error of the simulated compass, two ways on the SAME readings:
+    // red = without calibration (the offset lines of vehicle.cfg), green = with a perfect calibration (offset = the metal field of the drone).
+    // Hold O or U to turn the drone: the red error swings once per turn. Keys: N/B noise up/down, T/Y metal field stronger/weaker,
+    // G back to your file's numbers, H prints them, E hides the panel. A change restarts the run.
+    const MagParams mag_from_file = rs.mag;
+    const double RAD2DEG = 180.0 / 3.14159265358979;
+    struct MagPt { float t, err_raw, err_cal; };
+    std::vector<MagPt> mag_pts;
+    MagHeading mag_raw(rs.mag_mount), mag_cal(rs.mag_mount);
+    uint64_t mag_last_t = 0;
+    bool show_mag = true;
+    auto wrap_pi = [](double a) { const double PI = 3.14159265358979; while (a > PI) a -= 2 * PI;  while (a < -PI) a += 2 * PI;  return a; };
+    auto metal_strength = [&]() { return std::sqrt(rs.mag.hard_iron_ut.x * rs.mag.hard_iron_ut.x + rs.mag.hard_iron_ut.y * rs.mag.hard_iron_ut.y + rs.mag.hard_iron_ut.z * rs.mag.hard_iron_ut.z); };
+    auto metal_scale = [&](double k) {
+        if (k > 1 && metal_strength() == 0) rs.mag.hard_iron_ut = metal_scale_start(mag_from_file);
+        else rs.mag.hard_iron_ut = rs.mag.hard_iron_ut * k;
+        if (metal_strength() < 0.1) rs.mag.hard_iron_ut = Vec3{0, 0, 0};
+    };
+
+    if (!glfwInit()) { std::fprintf(stderr, "cannot start GLFW\n"); return 1; }
+    GLFWwindow* win = glfwCreateWindow(1280, 800, "flight viewer", nullptr, nullptr);
+    if (!win) { std::fprintf(stderr, "cannot open window\n"); glfwTerminate(); return 1; }
+    glfwMakeContextCurrent(win);
+    glfwSwapInterval(1);
+    glEnable(GL_DEPTH_TEST);
+    gui::init(win);                                 // the new panels (Dear ImGui)
+    gui::plots_init();                              // and the graphs (ImPlot)
+    gui::plots_theme();
+
+    Camera cam;  cam.pitch = -8;
+    bool follow = true;                             // C toggles: camera follows the drone, or you fly the camera yourself
+
+    std::unique_ptr<HalSim> hal;                    // the pretend world
+    std::unique_ptr<Flight> flight;                 // the flight code
+    double sim_time = 0, accumulator = 0, yaw_target = 0;
+    WindParams weather;                             // the day's wind. Not part of the drone, so it is not in vehicle.cfg
+    auto steady_wind = [](const WindParams& w) {    // the steady part alone, so the panel can show the gust on its own
+        const double r = w.from_deg * 3.14159265358979 / 180.0;
+        return Vec3{-w.speed_mps * std::cos(r), -w.speed_mps * std::sin(r), 0};
+    };
+    double cam_dist = 1.4;                          // how far behind the drone the camera sits; grows with the arm
+    bool on_ground = false;        // the feet are touching
+    bool frozen = false;           // only for a drone with NO feet: stop it sinking for ever
+    bool was_touching = false;
+#ifdef HAVE_MAVLINK
+    UdpTransport mav_wire(14540, "127.0.0.1", 14550);       // the ground station listens on 14550
+    MavVehicle mav(mav_wire, 1, FLIGHT_PARAMS_PATH);
+    geo::Origin mav_home;  mav_home.lat_deg = sim_cfg.num("gps.origin_lat_deg");  mav_home.lon_deg = sim_cfg.num("gps.origin_lon_deg");
+    mav_home.alt_m = sim_cfg.num("gps.origin_alt_m");
+#endif
+    auto restart = [&]() {                          // new world, new flight code, drone hovering 3 m up
+        rs.sensors = imu_on > 0.5 ? imu_cfg : SensorParams{};
+        hal = std::make_unique<HalSim>(qp, rs);
+        hal->enable_gps(GpsParams::from_cfg(sim_cfg), gps_rate_from_cfg(cfg), rs.seed);     // a GPS receiver (finds its fix after a few seconds)
+        hal->sim().wind = weather;                  // a restart keeps the weather you set
+        hal->sim().set_motor_speed_to(fp.hover_throttle);  hal->sim().s.pos = {0, 0, -3.0};
+        MotorCommand m;  for (auto& u : m.u) u = fp.hover_throttle;  hal->write_motors(m);
+        flight = std::make_unique<Flight>(fp);
+        sim_time = 0;  accumulator = 0;  yaw_target = 0;  on_ground = false;  frozen = false;  was_touching = false;
+        baro_reader = BaroHeight();  baro_pts.clear();  baro_last_t = 0;
+        {   MagMount cal = rs.mag_mount;  cal.offset = rs.mag.hard_iron_ut;                      // a perfect calibration
+            mag_raw = MagHeading(rs.mag_mount);  mag_cal = MagHeading(cal);  mag_pts.clear();  mag_last_t = 0; }
+    };
+    restart();
+
+    // The sensor menu (top left): TAB picks the sensor, [ and ] pick the line (Page Up / Page Down too), - and = change the number
+    // (also the keypad), Backspace goes back to the number of your file, Enter prints all numbers, F1 hides the menu.
+    // Every change restarts the run. A line shown in green differs from your files. Nothing is written to your files.
+    Menu menu;
+    menu.visible = false;                           // the old pixel menu is replaced by the pages; F1 still brings it back
+    menu.add("BARO", "NOISE",   "baro.noise_pa",            "PA",     &rs.baro.noise_pa,            false, 0, 0.1, 0);
+    menu.add("BARO", "WANDER",  "baro.drift_pa_per_sqrt_s", "PA/RT S", &rs.baro.drift_pa_per_sqrt_s, false, 0, 0.05, 0);
+    menu.add("BARO", "DELAY",   "baro.delay_s",             "S",      &rs.baro.delay_s,             false, 0, 0.005, 1.0);
+    menu.add("COMPASS", "NOISE",   "mag.noise_ut",            "UT",  &rs.mag.noise_ut,            false, 0, 0.05, 0);
+    menu.add("COMPASS", "METAL X", "mag.hard_iron_x_ut",      "UT",  &rs.mag.hard_iron_ut.x,      true, 0.5, 0, 50);
+    menu.add("COMPASS", "METAL Y", "mag.hard_iron_y_ut",      "UT",  &rs.mag.hard_iron_ut.y,      true, 0.5, 0, 50);
+    menu.add("COMPASS", "METAL Z", "mag.hard_iron_z_ut",      "UT",  &rs.mag.hard_iron_ut.z,      true, 0.5, 0, 50);
+    menu.add("COMPASS", "DECLINATION", "mag.declination_deg", "DEG", &rs.mag.declination_deg,     true, 1.0, 0, 90);
+    menu.add("IMU", "IN FLIGHT",   "",                        "",     &imu_on,                      false, 0, 0, 0, true);
+    menu.add("IMU", "GYRO NOISE",  "imu.gyro_noise_rads",     "RAD/S", &imu_cfg.gyro_noise,        false, 0, 0.0001, 0);
+    menu.add("IMU", "ACCEL NOISE", "imu.accel_noise_ms2",     "M/S2", &imu_cfg.accel_noise,        false, 0, 0.001, 0);
+    menu.add("IMU", "GYRO BIAS",   "imu.gyro_bias_sigma_rads", "RAD/S", &imu_cfg.gyro_bias_sigma,  false, 0, 0.0005, 0);
+    menu.add("IMU", "ACCEL BIAS",  "imu.accel_bias_sigma_ms2", "M/S2", &imu_cfg.accel_bias_sigma,  false, 0, 0.005, 0);
+
+    // The look of the drone: V (or the LOOK lines of the menu) picks the model, P the colours. The models are only a picture.
+    double look_model = dm::VISION, look_theme = 0;       // the PX4 Vision look (falls back to the camera drone if its files are missing: run tools/get_assets.sh)
+    bool show_hud = true, neon_scene = true;                // F2 hides the head-up display, F3 switches between the neon scene and the daylight scene
+    gui::Pager pager;                                       // the pages of the new interface (FLIGHT, VEHICLE, SENSORS, HELP)
+    dm::Rig rig{};
+    for (int i = 0; i < 4; ++i) { rig.mx[i] = qp.x[i];  rig.my[i] = qp.y[i];  rig.spin[i] = qp.spin[i];  rig.w[i] = 0;  rig.angle[i] = 0; }
+    menu.add_choice("LOOK", "MODEL",   &look_model, dm::MODEL_NAMES, dm::N_MODELS);
+    menu.add_choice("LOOK", "COLOURS", &look_theme, dm::THEME_NAMES, dm::N_THEMES);
+    double prop_clock = glfwGetTime();
+
+    // The vehicle (menu tab VEHICLE): arm length, weight, fan speed, thrust and drag. Each change rebuilds the simulator numbers,
+    // the flight side's hover throttle and mixer, redraws the drone at the new size, and restarts the run. Nothing is written to your files
+    // (Enter prints the lines; for arm and weight use frame_calc --apply, it works out the inertia too).
+    const QuadParams qp_file = qp;
+    const VehicleKnobs knobs_file = knobs_from(qp_file, cfg);
+    VehicleKnobs knobs = knobs_file, knobs_prev = knobs_file;
+    menu.add("VEHICLE", "ARM",         "",                     "M",    &knobs.arm_m,         true, 0.01,  0, 1.0);
+    menu.add("VEHICLE", "WEIGHT",      "body.mass_kg",         "KG",   &knobs.mass_kg,       true, 0.1,   0, 20);
+    menu.add("VEHICLE", "MAX RPM",     "motor.max_rpm",        "RPM",  &knobs.max_rpm,       true, 500,   0, 60000);
+    menu.add("VEHICLE", "MAX THRUST",  "motor.max_thrust_n",   "N",    &knobs.max_thrust_n,  true, 1.0,   0, 200);
+    menu.add("VEHICLE", "BODY DRAG",   "drag.body_cda_m2",     "M2",   &knobs.drag_body_cda, true, 0.01,  0, 1.0);
+    menu.add("VEHICLE", "ROTOR DRAG",  "drag.rotor_n_per_ms",  "N/M/S", &knobs.drag_rotor,   true, 0.05,  0, 3.0);
+    menu.add("VEHICLE", "TURN DRAG",   "drag.rot_nms_per_rad", "NMS/RAD", &knobs.drag_rot,   true, 0.002, 0, 0.1);
+    auto apply_vehicle = [&](const double* changed, bool say) {
+        knobs.sanitize();
+        if (changed == &knobs.max_rpm && knobs_prev.max_rpm > 0)                 // a faster fan on the same propeller pushes with rpm squared
+            knobs.max_thrust_n *= (knobs.max_rpm / knobs_prev.max_rpm) * (knobs.max_rpm / knobs_prev.max_rpm);
+        try { qp = params_from(knobs, qp_file, knobs_file); }
+        catch (const std::exception& e) { std::fprintf(stderr, "vehicle change refused: %s\n", e.what());  knobs = knobs_prev;  return; }
+        knobs_prev = knobs;
+        fp.hover_throttle = hover_throttle(qp, START_HEIGHT);  fp.mixer = make_mixer(qp.x, qp.y, qp.spin);
+        cam_dist = 1.4 * std::max(0.5, knobs.arm_m / knobs_file.arm_m);   // a bigger drone is looked at from further away
+        for (int i = 0; i < 4; ++i) { rig.mx[i] = qp.x[i];  rig.my[i] = qp.y[i];  rig.spin[i] = qp.spin[i]; }
+        const double tw = 4 * knobs.max_thrust_n / (knobs.mass_kg * 9.80665);
+        if (say) std::printf("vehicle: arm %.3f m, weight %.3f kg, %.0f rpm, %.2f N per motor  ->  thrust/weight %.2f, hover throttle %.3f%s\n",
+                    knobs.arm_m, knobs.mass_kg, knobs.max_rpm, knobs.max_thrust_n, tw, fp.hover_throttle, tw < 1 ? "   CANNOT LIFT OFF" : "");
+    };
+
+    bool was_down[GLFW_KEY_LAST + 1] = {};
+    auto pressed_once = [&](int key) {              // true only on the frame the key goes down
+        bool now_down = !ImGui::GetIO().WantTextInput && glfwGetKey(win, key) == GLFW_PRESS;   // not while a number is being typed into a panel
+        bool fire = now_down && !was_down[key];
+        was_down[key] = now_down;
+        return fire;
+    };
+    auto held = [&](int key) { return !ImGui::GetIO().WantTextInput && glfwGetKey(win, key) == GLFW_PRESS; };
+
+    double last = glfwGetTime();
+    double roll_t = 0, pitch_t = 0, throttle = fp.hover_throttle;      // what we are asking for right now
+    while (!glfwWindowShouldClose(win)) {
+        if (glfwGetKey(win, GLFW_KEY_ESCAPE) == GLFW_PRESS) break;
+        double now = glfwGetTime();
+        double dt = now - last;
+        last = now;
+        if (pressed_once(GLFW_KEY_SPACE)) restart();
+        if (pressed_once(GLFW_KEY_C)) follow = !follow;
+        {   // the sensor menu
+            bool menu_changed = false;
+            if (pressed_once(GLFW_KEY_F1)) menu.visible = !menu.visible;
+            if (pressed_once(GLFW_KEY_F2)) show_hud = !show_hud;
+            if (pressed_once(GLFW_KEY_F3)) neon_scene = !neon_scene;
+            {   // moving between the pages
+                const bool shift = glfwGetKey(win, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(win, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+                if (pressed_once(GLFW_KEY_F5)) pager.go(0);
+                if (pressed_once(GLFW_KEY_F6)) pager.go(1);
+                if (pressed_once(GLFW_KEY_F7)) pager.go(2);
+                if (pressed_once(GLFW_KEY_F8)) pager.go(3);
+                if (pressed_once(GLFW_KEY_PERIOD)) pager.step(+1);
+                if (pressed_once(GLFW_KEY_COMMA)) pager.step(-1);
+                if (pressed_once(GLFW_KEY_TAB) && !menu.visible) pager.step(shift ? -1 : +1);
+            }
+            const bool mk = menu.visible;                       // the keyboard menu's keys only act while that menu is on screen
+            if (pressed_once(GLFW_KEY_TAB) && mk) menu.next_group();
+            if (mk && (pressed_once(GLFW_KEY_LEFT_BRACKET) || pressed_once(GLFW_KEY_PAGE_UP))) menu.move(-1);
+            if (mk && (pressed_once(GLFW_KEY_RIGHT_BRACKET) || pressed_once(GLFW_KEY_PAGE_DOWN))) menu.move(+1);
+            if (mk && (pressed_once(GLFW_KEY_EQUAL) || pressed_once(GLFW_KEY_KP_ADD))) menu_changed = menu.change(+1) || menu_changed;
+            if (mk && (pressed_once(GLFW_KEY_MINUS) || pressed_once(GLFW_KEY_KP_SUBTRACT))) menu_changed = menu.change(-1) || menu_changed;
+            if (mk && pressed_once(GLFW_KEY_BACKSPACE)) menu_changed = menu.reset() || menu_changed;
+            if (mk && pressed_once(GLFW_KEY_ENTER)) {
+                menu.print_all();
+                std::printf("# arm and weight (with the inertia that goes with them) go into vehicle.cfg with:  ./build/frame_calc --arm %.4g --mass %.4g --apply\n", knobs.arm_m, knobs.mass_kg);
+            }
+            if (menu_changed && std::strcmp(menu.selected().group, "VEHICLE") == 0) apply_vehicle(menu.selected().value, true);      // new vehicle numbers first, then the restart below uses them
+            if (menu_changed && menu.selected_restarts()) restart();
+            if (pressed_once(GLFW_KEY_V)) look_model = (double)(((int)look_model + 1) % dm::N_MODELS);
+            if (pressed_once(GLFW_KEY_P)) look_theme = (double)(((int)look_theme + 1) % dm::N_THEMES);
+        }
+        {   // edit the barometer numbers (in memory only; your files are never changed)
+            bool baro_changed = false;
+            if (pressed_once(GLFW_KEY_2)) { baro_up(rs.baro.noise_pa, 0.1);  baro_changed = true; }
+            if (pressed_once(GLFW_KEY_1)) { baro_down(rs.baro.noise_pa, 0.1);  baro_changed = true; }
+            if (pressed_once(GLFW_KEY_4)) { baro_up(rs.baro.drift_pa_per_sqrt_s, 0.05);  baro_changed = true; }
+            if (pressed_once(GLFW_KEY_3)) { baro_down(rs.baro.drift_pa_per_sqrt_s, 0.05);  baro_changed = true; }
+            if (pressed_once(GLFW_KEY_6)) { baro_up(rs.baro.delay_s, 0.005);  rs.baro.delay_s = std::min(rs.baro.delay_s, 1.0);  baro_changed = true; }
+            if (pressed_once(GLFW_KEY_5)) { baro_down(rs.baro.delay_s, 0.005);  baro_changed = true; }
+            if (pressed_once(GLFW_KEY_9)) { rs.baro = baro_from_file;  baro_changed = true; }
+            if (pressed_once(GLFW_KEY_8)) show_baro = !show_baro;
+            if (pressed_once(GLFW_KEY_7))
+                std::printf("baro.noise_pa = %.3f\nbaro.drift_pa_per_sqrt_s = %.3f\nbaro.delay_s = %.4f\n", rs.baro.noise_pa, rs.baro.drift_pa_per_sqrt_s, rs.baro.delay_s);
+            if (baro_changed) restart();
+        }
+        {   // edit the compass numbers (in memory only)
+            bool mag_changed = false;
+            if (pressed_once(GLFW_KEY_N)) { rs.mag.noise_ut = rs.mag.noise_ut <= 0 ? 0.05 : rs.mag.noise_ut * 1.5;  mag_changed = true; }
+            if (pressed_once(GLFW_KEY_B)) { rs.mag.noise_ut /= 1.5;  if (rs.mag.noise_ut < 0.05) rs.mag.noise_ut = 0;  mag_changed = true; }
+            if (pressed_once(GLFW_KEY_T)) { metal_scale(1.5);  mag_changed = true; }
+            if (pressed_once(GLFW_KEY_Y)) { metal_scale(1.0 / 1.5);  mag_changed = true; }
+            if (pressed_once(GLFW_KEY_G)) { rs.mag = mag_from_file;  mag_changed = true; }
+            if (pressed_once(GLFW_KEY_E)) show_mag = !show_mag;
+            if (pressed_once(GLFW_KEY_H))
+                std::printf("mag.noise_ut = %.3f\nmag.hard_iron_x_ut = %.3f\nmag.hard_iron_y_ut = %.3f\nmag.hard_iron_z_ut = %.3f\n",
+                            rs.mag.noise_ut, rs.mag.hard_iron_ut.x, rs.mag.hard_iron_ut.y, rs.mag.hard_iron_ut.z);
+            if (mag_changed) restart();
+        }
+        if (!follow) step_camera(cam, read_keys(win), (float)dt);
+
+        // The "stick": keys held now = what we ask the flight code for. Released = level, same heading, hover throttle.
+        roll_t  = (held(GLFW_KEY_L) ? STICK : 0) - (held(GLFW_KEY_J) ? STICK : 0);       // L right side down, J left side down
+        pitch_t = (held(GLFW_KEY_K) ? STICK : 0) - (held(GLFW_KEY_I) ? STICK : 0);       // I nose down (forward), K nose up (back)
+        double yaw_rate = ((held(GLFW_KEY_O) ? 1 : 0) - (held(GLFW_KEY_U) ? 1 : 0)) * (30.0 / R2D);   // O turn right, U turn left
+        // Z and X still work, but only while nobody has asked the drone to fly itself (piece 38).
+        if (held(GLFW_KEY_Z) || held(GLFW_KEY_X)) flight->fly_by_stick();
+        throttle = fp.hover_throttle + (held(GLFW_KEY_Z) ? 0.04 : 0) - (held(GLFW_KEY_X) ? 0.04 : 0);   // Z more, X less
+        // Tilt compensation: a tilted drone points part of its thrust sideways, so it would sink. Push a little harder when
+        // tilted. (Thrust grows with the square of the motor command, hence the square root.) Real height control comes later.
+        // We use the tilt the drone really has (the estimate), not the tilt we asked for, so the two stay in step.
+        Euler tilt = to_euler(flight->estimator().attitude());
+        throttle /= std::sqrt(std::max(0.5, std::cos(tilt.roll) * std::cos(tilt.pitch)));
+
+        // Run the simulator and the flight code in lockstep for the real time that passed (hold M for slow motion).
+        double speed = held(GLFW_KEY_M) ? 0.2 : 1.0;
+        accumulator += std::min(dt, 0.05) * speed;
+        while (accumulator >= LOOP && !frozen) {
+            yaw_target += yaw_rate * LOOP;
+            flight->set_attitude_target(throttle, roll_t, pitch_t, yaw_target);
+            hal->tick();                            // the world moves one flight tick and makes a new IMU sample
+            flight->step(*hal);                     // the flight code reads it and writes the motors
+#ifdef HAVE_MAVLINK
+            mav.service(*flight, *hal, extras_from_sim(*hal, mav_home, qp));   // telemetry out, commands in
+#endif
+            {   // the barometer reader sees the same readings the flight code could see
+                const BaroSample bs = hal->read_baro();
+                baro_reader.update(bs);
+                if (baro_reader.ready() && bs.t_us != baro_last_t) {
+                    baro_last_t = bs.t_us;
+                    baro_pts.push_back({(float)(sim_time + LOOP), (float)(-hal->sim().s.pos.z - START_HEIGHT), (float)baro_reader.height_m()});
+                    while (baro_pts.front().t < (float)(sim_time + LOOP) - 20.0f) baro_pts.erase(baro_pts.begin());
+                }
+            }
+            {   // the heading readers see the same compass readings the flight code could see
+                const MagSample ms = hal->read_mag();
+                mag_raw.update(ms);  mag_cal.update(ms);
+                if (ms.valid && ms.t_us != mag_last_t) {
+                    mag_last_t = ms.t_us;
+                    const Euler tq = to_euler(hal->sim().s.q);
+                    const double truth = tq.yaw - rs.mag.declination_deg / RAD2DEG;             // the heading from MAGNETIC north
+                    mag_pts.push_back({(float)(sim_time + LOOP),
+                                       (float)(wrap_pi(mag_raw.heading_rad(tq.roll, tq.pitch) - truth) * RAD2DEG),
+                                       (float)(wrap_pi(mag_cal.heading_rad(tq.roll, tq.pitch) - truth) * RAD2DEG)});
+                    while (mag_pts.front().t < (float)(sim_time + LOOP) - 20.0f) mag_pts.erase(mag_pts.begin());
+                }
+            }
+            sim_time += LOOP;
+            accumulator -= LOOP;
+            // The ground is part of the physics now (piece 31a): the feet hold the drone up, so the simulator
+            // keeps running and you can take off again. A drone with no feet in its file still gets stopped
+            // at ground level, the way the viewer always did it.
+            if (qp.leg_drop_m > 0) {
+                const double foot_height = -hal->sim().s.pos.z - qp.leg_drop_m;   // how far the feet are above the ground
+                on_ground = foot_height < 0.005;
+                if (on_ground && !was_touching && hal->sim().s.vel.z > 0.3)
+                    std::printf("touchdown at %.2f m/s\n", hal->sim().s.vel.z);
+                was_touching = on_ground;
+            } else if (hal->sim().s.pos.z > 0) {
+                hal->sim().s.pos.z = 0;  on_ground = true;  frozen = true;
+            }
+        }
+
+        const QuadState& s = hal->sim().s;
+        Euler te = to_euler(s.q), ee = to_euler(flight->estimator().attitude());
+        char title[700];
+        std::snprintf(title, sizeof title,
+                      "flight code | t %.1f s | height %.1f m | TARGET r %.0f p %.0f y %.0f | TRUE r %.1f p %.1f y %.1f | ESTIMATED r %.1f p %.1f y %.1f | BARO noise %.2f Pa (%.2f m) wander %.2f delay %.3f s  [1/2 3/4 5/6 9 file 7 print 8 hide] | COMPASS noise %.2f uT metal %.1f uT [B/N T/Y G file H print E hide]%s%s",
+                      sim_time, -s.pos.z, roll_t * R2D, pitch_t * R2D, yaw_target * R2D,
+                      te.roll * R2D, te.pitch * R2D, te.yaw * R2D, ee.roll * R2D, ee.pitch * R2D, ee.yaw * R2D,
+                      rs.baro.noise_pa, rs.baro.noise_pa / baro_slope, rs.baro.drift_pa_per_sqrt_s, rs.baro.delay_s,
+                      rs.mag.noise_ut, metal_strength(),
+                      speed < 1 ? " [SLOW MOTION]" : "", on_ground ? (frozen ? " | ON THE GROUND (Space = restart)" : " | ON THE GROUND (Z = take off)") : "");
+        glfwSetWindowTitle(win, title);
+
+        if (follow) {                               // stay 2.5 m behind (south of) the drone and 0.9 m above it, looking at it
+            GlPoint g = ned_to_gl(s.pos);
+            cam.x = g.x;  cam.z = g.z + (float)cam_dist;  cam.y = std::max(0.5f, g.y + 0.5f);  cam.yaw = 0;  cam.pitch = -20;
+        }
+
+        int w, h;
+        glfwGetFramebufferSize(win, &w, &h);
+        glViewport(0, 0, w, h);
+        const bool neon_on = neon_scene && (int)look_model != dm::WIRE;
+        if (neon_on) glClearColor(0.004f, 0.010f, 0.028f, 1.0f);  else glClearColor(0.53f, 0.81f, 0.92f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        if (neon_on) neon::sky();
+
+        const double fov_deg = 60, near_d = 0.1, far_d = 400;
+        double top = near_d * std::tan(fov_deg * 3.14159265358979 / 360.0);
+        double right = top * (double)w / (double)h;
+        glMatrixMode(GL_PROJECTION);
+        glLoadIdentity();
+        glFrustum(-right, right, -top, top, near_d, far_d);
+
+        glMatrixMode(GL_MODELVIEW);
+        glLoadIdentity();
+        glRotatef(-cam.pitch, 1, 0, 0);
+        glRotatef(-cam.yaw,   0, 1, 0);
+        glTranslatef(-cam.x, -cam.y, -cam.z);
+
+        if (neon_on) { neon::grid(cam.x, cam.z);  neon::origin_marks(glfwGetTime()); }
+        else {
+            if ((int)look_model != dm::WIRE) dm::draw_ground();     // a filled ground under the grid lines
+            draw_grid(40);
+            draw_axes();
+        }
+        if ((int)look_model == dm::WIRE) draw_drone(qp, s.pos, s.q);
+        else {
+            const double now_t = glfwGetTime(), dt_draw = std::min(0.1, now_t - prop_clock);  prop_clock = now_t;
+            for (int i = 0; i < 4; ++i) {
+                rig.w[i] = s.motor_w[i];
+                rig.angle[i] += -rig.spin[i] * rig.w[i] * 0.03 * dt_draw;           // slowed down about 30 times, or it would only flicker; sign: + spin = counter-clockwise
+            }
+            dd::draw_any((int)look_model, (int)look_theme, rig, s.pos, s.q);
+            if (neon_on) neon::beacon(s.pos, glfwGetTime());
+        }
+
+        if (false) {                                // piece 37: the hand-drawn panels are gone, see the Sensors window
+            glDisable(GL_DEPTH_TEST);
+            glMatrixMode(GL_PROJECTION);  glLoadIdentity();  glOrtho(0, w, 0, h, -1, 1);
+            glMatrixMode(GL_MODELVIEW);   glLoadIdentity();
+            const float X0 = 10, Y0 = 10, PW = 340, PH = 170;                // the box
+            glColor3f(0.08f, 0.08f, 0.10f);  glBegin(GL_QUADS);
+            glVertex2f(X0, Y0);  glVertex2f(X0 + PW, Y0);  glVertex2f(X0 + PW, Y0 + PH);  glVertex2f(X0, Y0 + PH);
+            glEnd();
+            glColor3f(0.25f, 0.25f, 0.30f);  glBegin(GL_LINES);               // a line every 0.5 m, the zero line is brighter
+            for (int i = 0; i <= 4; ++i) { float y = Y0 + PH * i / 4; glVertex2f(X0, y);  glVertex2f(X0 + PW, y); }
+            glEnd();
+            glColor3f(0.7f, 0.7f, 0.75f);  glBegin(GL_LINES);  glVertex2f(X0, Y0 + PH / 2);  glVertex2f(X0 + PW, Y0 + PH / 2);  glEnd();
+            const float left = sim_time < 20 ? 0.0f : (float)sim_time - 20.0f;     // the picture shows the last 20 s
+            auto BX = [&](float t) { return X0 + PW * (t - left) / 20.0f; };
+            auto BY = [&](float v) { return Y0 + PH * (std::max(-1.0f, std::min(1.0f, v)) + 1.0f) / 2.0f; };   // -1 m to +1 m
+            glLineWidth(3);  glColor3f(0.6f, 0.6f, 0.6f);  glBegin(GL_LINE_STRIP);                 // grey: true height change
+            for (const auto& q : baro_pts) glVertex2f(BX(q.t), BY(q.truth));
+            glEnd();
+            glLineWidth(1.5f);  glColor3f(1.0f, 0.85f, 0.2f);  glBegin(GL_LINE_STRIP);             // yellow: what the barometer reads
+            for (const auto& q : baro_pts) glVertex2f(BX(q.t), BY(q.reading));
+            glEnd();
+            glLineWidth(1);
+            glEnable(GL_DEPTH_TEST);
+        }
+
+        if (false) {                                // piece 37: replaced by the Sensors window
+            glDisable(GL_DEPTH_TEST);
+            glMatrixMode(GL_PROJECTION);  glLoadIdentity();  glOrtho(0, w, 0, h, -1, 1);
+            glMatrixMode(GL_MODELVIEW);   glLoadIdentity();
+            const float X0 = 360, Y0 = 10, PW = 340, PH = 170;
+            glColor3f(0.08f, 0.08f, 0.10f);  glBegin(GL_QUADS);
+            glVertex2f(X0, Y0);  glVertex2f(X0 + PW, Y0);  glVertex2f(X0 + PW, Y0 + PH);  glVertex2f(X0, Y0 + PH);
+            glEnd();
+            glColor3f(0.25f, 0.25f, 0.30f);  glBegin(GL_LINES);               // a line every 5 degrees, the zero line is brighter
+            for (int i = 0; i <= 4; ++i) { float y = Y0 + PH * i / 4; glVertex2f(X0, y);  glVertex2f(X0 + PW, y); }
+            glEnd();
+            glColor3f(0.7f, 0.7f, 0.75f);  glBegin(GL_LINES);  glVertex2f(X0, Y0 + PH / 2);  glVertex2f(X0 + PW, Y0 + PH / 2);  glEnd();
+            const float left = sim_time < 20 ? 0.0f : (float)sim_time - 20.0f;
+            auto MX = [&](float t) { return X0 + PW * (t - left) / 20.0f; };
+            auto MY = [&](float v) { return Y0 + PH * (std::max(-10.0f, std::min(10.0f, v)) + 10.0f) / 20.0f; };
+            glLineWidth(1.5f);  glColor3f(1.0f, 0.35f, 0.3f);  glBegin(GL_LINE_STRIP);              // red: without calibration
+            for (const auto& q : mag_pts) glVertex2f(MX(q.t), MY(q.err_raw));
+            glEnd();
+            glColor3f(0.3f, 0.9f, 0.4f);  glBegin(GL_LINE_STRIP);                                   // green: with a perfect calibration
+            for (const auto& q : mag_pts) glVertex2f(MX(q.t), MY(q.err_cal));
+            glEnd();
+            glLineWidth(1);
+            glEnable(GL_DEPTH_TEST);
+        }
+
+        if (menu.visible) menu.draw(w, h);              // the sensor menu, on top of everything
+        gui::frame_begin();                             // the new interface goes over the old menu
+        {
+            const ImVec2 DS = ImGui::GetIO().DisplaySize;
+            const float dtf = (float)std::min(dt, 0.1);
+            pager.update(dtf);
+            const int clicked = gui::nav_bar(pager, DS.x, dtf, sim_time, ImGui::GetIO().Framerate, flight->armed());
+            if (clicked >= 0) pager.go(clicked);
+            pager.draw([&](int page, bool live) {
+                const float fade = ImGui::GetStyle().Alpha;     // the page transition's fade, for what is not a panel
+                if (page == 0) {                                // ---- FLIGHT: head-up display and the pilot's buttons
+                    if (show_hud) {
+                        gui::Hud hud;
+                        hud.roll_rad = te.roll;  hud.pitch_rad = te.pitch;  hud.yaw_rad = te.yaw;
+                        hud.height_m = std::max(0.0, -s.pos.z - qp.leg_drop_m);  hud.climb_mps = -s.vel.z;  hud.speed_mps = std::hypot(s.vel.x, s.vel.y);
+                        hud.volts = hal->sim().volts();
+                        hud.charge_frac = qp.battery.capacity_ah > 0 ? std::max(0.0, s.charge_ah) / qp.battery.capacity_ah : 1.0;
+                        hud.armed = flight->armed();
+                        switch (flight->mode()) {
+                            case Flight::Mode::TakingOff: hud.mode = "TAKEOFF";  break;
+                            case Flight::Mode::Hold:      hud.mode = "HOLD";     break;
+                            case Flight::Mode::Landing:   hud.mode = "LAND";     break;
+                            case Flight::Mode::Landed:    hud.mode = "LANDED";   break;
+                            default:                      hud.mode = "STICK";    break;
+                        }
+                        hud.alpha = fade;
+                        gui::hud_draw(hud, DS.x, DS.y);
+                    }
+                    gui::flight_panel(*flight, -s.pos.z, DS.x);
+                } else if (page == 1) {                         // ---- VEHICLE: the numbers of the drone, how it looks, the weather
+                    if (gui::panel_begin("APPEARANCE", ImVec2(24, gui::top_margin()), ImVec2(0, 0), 440)) {
+                        gui::heading("DRONE MODEL");
+                        ImGui::Separator();
+                        gui::menu_group_rows(menu, "LOOK");           // a look only: nothing to restart
+                        ImGui::Spacing();
+                        ImGui::TextDisabled("V / P change these from the keyboard");
+                        ImGui::TextDisabled("F2 head-up display   F3 neon / daylight");
+                        ImGui::Checkbox("Head-up display", &show_hud);
+                        ImGui::SameLine();
+                        ImGui::Checkbox("Neon scene", &neon_scene);
+                    }
+                    ImGui::End();
+                    gui::Live liv;
+                    liv.volts = hal->sim().volts();  liv.amps = hal->sim().amps();
+                    liv.charge_ah = std::max(0.0, hal->sim().s.charge_ah);  liv.capacity_ah = qp.battery.capacity_ah;
+                    const gui::Event ev = gui::vehicle_panel(knobs, knobs_file, fp.hover_throttle, liv,
+                                                             &weather, hal->sim().wind_now() - steady_wind(weather));
+                    if (live) {
+                        if (ev.weather_touched) hal->sim().wind = weather;     // the air can change without restarting the flight
+                        if (ev.reset) { knobs = knobs_file;  apply_vehicle(nullptr, true);  restart(); }
+                        else if (ev.changed) { apply_vehicle(ev.changed, ev.released);  if (ev.released) restart(); }
+                    }
+                } else if (page == 2) {                         // ---- SENSORS: live graphs on the left, the sensor numbers on the right
+                    if (gui::panel_begin("LIVE SENSORS", ImVec2(24, gui::top_margin()), ImVec2(0, 0), 560)) {
+                        ImGui::Checkbox("Barometer", &show_baro);  ImGui::SameLine();  ImGui::Checkbox("Compass", &show_mag);
+                        if (show_baro && !baro_pts.empty())
+                            gui::sensor_plot("Height above the start", &baro_pts[0].t, &baro_pts[0].truth, &baro_pts[0].reading,
+                                             (int)baro_pts.size(), (int)sizeof(BaroPt), sim_time, 20.0,
+                                             -1.5, 1.5, "m", "really", "barometer",
+                                             ImVec4(0.60f, 0.72f, 0.78f, 1), ImVec4(1.00f, 0.71f, 0.20f, 1), 170 * gui::fonts().scale);
+                        if (show_mag && !mag_pts.empty())
+                            gui::sensor_plot("Compass heading error", &mag_pts[0].t, &mag_pts[0].err_raw, &mag_pts[0].err_cal,
+                                             (int)mag_pts.size(), (int)sizeof(MagPt), sim_time, 20.0,
+                                             -12, 12, "deg", "raw", "calibrated",
+                                             ImVec4(1.00f, 0.25f, 0.30f, 1), ImVec4(0.30f, 1.00f, 0.65f, 1), 170 * gui::fonts().scale);
+                    }
+                    ImGui::End();
+                    if (gui::panel_begin("SENSOR TUNING", ImVec2(DS.x - 24, gui::top_margin()), ImVec2(1, 0), 460)) {
+                        bool changed = false;
+                        const char* groups[3] = {"BARO", "COMPASS", "IMU"};
+                        const char* titles[3] = {"BAROMETER", "COMPASS", "INERTIAL SENSOR"};
+                        for (int g = 0; g < 3; ++g) {
+                            gui::heading(titles[g]);
+                            ImGui::Separator();
+                            changed = gui::menu_group_rows(menu, groups[g]) || changed;
+                            ImGui::Spacing();
+                        }
+                        ImGui::TextDisabled("Amber = different from your config file. Memory only.");
+                        if (changed && live) restart();
+                    }
+                    ImGui::End();
+                } else {                                        // ---- HELP
+                    gui::help_panel(DS.x);
+                }
+            });
+            gui::scan_sweep(pager, DS.x, DS.y);
+        }
+        gui::frame_end();
+
+        if (const char* shot = std::getenv("VIEWER_SHOT")) {      // test helper: VIEWER_SHOT=file.ppm saves one picture and quits.
+            static int frames = 0;                                  // VIEWER_PAGE=n starts on page n; VIEWER_GO=n moves to page n at frame 100 (the picture then shows the move)
+            const char* go = std::getenv("VIEWER_GO");
+            if (frames == 0 && std::getenv("VIEWER_PAGE")) { pager.cur = std::atoi(std::getenv("VIEWER_PAGE"));  pager.underline_x = -1; }
+            if (go && frames == 100) pager.go(std::atoi(go));
+            if (++frames == (go ? 112 : 150)) {
+                std::vector<unsigned char> px((size_t)w * h * 3), flip((size_t)w * h * 3);
+                glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
+                for (int y = 0; y < h; ++y) std::memcpy(&flip[(size_t)y * w * 3], &px[(size_t)(h - 1 - y) * w * 3], (size_t)w * 3);
+                if (FILE* f = std::fopen(shot, "wb")) { std::fprintf(f, "P6\n%d %d\n255\n", w, h);  std::fwrite(flip.data(), 1, flip.size(), f);  std::fclose(f); }
+                break;
+            }
+        }
+        glfwSwapBuffers(win);
+        glfwPollEvents();
+    }
+    gui::plots_shutdown();
+    gui::shutdown();
+    glfwTerminate();
+    return 0;
+}

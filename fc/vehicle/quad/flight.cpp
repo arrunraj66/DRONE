@@ -1,0 +1,213 @@
+#include "flight.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+// Version 3: estimate the attitude; if we were told an angle, the attitude loop turns it into a wanted
+// turning rate; the rate controller holds that rate; the mixer turns the pushes into motor commands.
+void Flight::step(Hal& hal) {
+    ImuSample imu = hal.read_imu();
+    est_.update(imu);
+    imu_ok_ = imu.valid;
+    if (imu.valid) imu_us_ = imu.t_us;
+    if (imu.valid) gyro_mag_ = std::sqrt(imu.gyro.x * imu.gyro.x + imu.gyro.y * imu.gyro.y + imu.gyro.z * imu.gyro.z);
+    // Compass: the gyro alone cannot know which way is north, and a heading that slowly turns would turn the whole
+    // map under the position loops. The first reading sets the heading; later ones pull it gently.
+    mag_.update(hal.read_mag());
+    if (mag_.ready() && est_.ready() && imu.valid && p_.yaw_gain > 0) {
+        const double dtm = last_yaw_us_ && imu.t_us > last_yaw_us_ ? (imu.t_us - last_yaw_us_) * 1e-6 : 0;
+        last_yaw_us_ = imu.t_us;
+        const Euler e = to_euler(est_.attitude());
+        double err = mag_.heading_rad(e.roll, e.pitch) - e.yaw;
+        err = std::remainder(err, 6.283185307179586);                         // the short way round (2 pi; M_PI is not defined by every compiler)
+        if (!yaw_synced_) { est_.rotate_world(Vec3{0, 0, err}, 0);  yaw_synced_ = true;  yaw_err_ = 0; }
+        else { yaw_err_ = err;  if (dtm > 0 && dtm < 0.1) est_.rotate_world(Vec3{0, 0, p_.yaw_gain * err * dtm}, p_.nav.gyro_learn); }
+    }
+    // GPS: position and speed, and a check of the tilt against them (the accelerometer alone cannot see a slow lean)
+    nav_.correct(hal.read_gps());
+    const Vec3 tilt_fix = nav_.predict(imu, est_.attitude());
+    est_.rotate_world(tilt_fix, p_.nav.gyro_learn);
+    hgt_.predict(imu, est_.attitude());               // how high are we and how fast are we going up
+    hgt_.correct(hal.read_baro());
+    MotorCommand m;                                   // all zeros = motors stopped
+    if (imu.valid && armed_) {                                  // only spin the motors if the sensor is alive
+        double dt = 0;
+        if (have_last_ && imu.t_us > last_us_) dt = (double)(imu.t_us - last_us_) * 1e-6;
+        last_us_ = imu.t_us;  have_last_ = true;
+
+        // Failsafe: flying by GPS (a position mode or a mission) and the GPS has been gone too long: come down.
+        // The drone has been staying level and holding its height meanwhile, but without a position it cannot go anywhere useful.
+        if (p_.gps_fs_s > 0 && (pos_mode_ != PosMode::Off || mission_running_) && !nav_.healthy() && mode_ != Mode::Landing) {
+            gps_lost_s_ += dt;
+            if (gps_lost_s_ > p_.gps_fs_s) { land();  ++failsafe_serial_;  failsafe_text_ = "GPS lost, landing";  gps_lost_s_ = 0; }
+        } else gps_lost_s_ = 0;
+
+        // Failsafe (piece 43): battery nearly empty while flying: land now, while there is still power to do it gently.
+        if (p_.batt_crit_pct > 0 && batt_pct_ >= 0 && batt_pct_ < p_.batt_crit_pct && height_m() > 1.0 && mode_ != Mode::Landing) {
+            land();  ++failsafe_serial_;  failsafe_text_ = "battery critical, landing";
+        }
+        // Failsafe: the ground station has gone quiet while flying: fly home and land (once for each silence; it keeps
+        // going home even if the link comes back, until a command says otherwise).
+        if (link_age_ >= 0 && link_age_ < 1.0) link_done_ = false;
+        if (p_.link_fs_s > 0 && link_age_ > p_.link_fs_s && !link_done_ && height_m() > 1.0 && mode_ != Mode::Landing) {
+            link_done_ = true;  ++failsafe_serial_;
+            if (return_home()) failsafe_text_ = "link lost, returning home";
+            else { land();  failsafe_text_ = "link lost, landing"; }
+        }
+        // Going home: over the launch point, land. (Any other command ends the trip home.)
+        if (rtl_ && !(pos_mode_ == PosMode::GoTo && pos_n_ == 0 && pos_e_ == 0)) rtl_ = false;
+        if (rtl_ && std::hypot(nav_.north_m(), nav_.east_m()) < p_.wp_radius) { rtl_ = false;  land(); }
+        // Fence: leaving the circle or the height limit stops the drone where it is (once for each time it leaves).
+        if (armed_ && nav_.healthy() && !rtl_ && mode_ != Mode::Landing) {
+            const bool far = p_.fence_radius > 0 && std::hypot(nav_.north_m(), nav_.east_m()) > p_.fence_radius;
+            const bool high = p_.fence_alt > 0 && height_m() > p_.fence_alt;
+            if ((far || high) && !fence_out_) {
+                fence_out_ = true;  ++failsafe_serial_;
+                if (far)  { hold_position();  failsafe_text_ = "outside the fence, holding position"; }
+                if (high) { hold_height(p_.fence_alt - 1.0);  failsafe_text_ = "above the height limit, coming down"; }
+            } else if ((p_.fence_radius <= 0 || std::hypot(nav_.north_m(), nav_.east_m()) < p_.fence_radius - 5.0) && (p_.fence_alt <= 0 || height_m() < p_.fence_alt - 3.0)) fence_out_ = false;   // back well inside (so noise at the line cannot fire it again and again)
+        }
+
+        // Where does the throttle come from? In Stick mode, from whoever last commanded us. Otherwise the
+        // height loops work it out, and the tilt correction keeps the UPWARD part of the thrust steady when
+        // the drone is leaning (lean 30 degrees and only cos(30) of the thrust still points up).
+        double throttle = throttle_;
+        if (mode_ != Mode::Stick && hgt_.ready() && dt > 0) {
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            double want_climb = nan;                  // Hold: let the height loop decide
+            if (mode_ == Mode::TakingOff) {
+                // Taking off is just holding the target with a speed limit on the way up. Easing off as it
+                // arrives, instead of climbing flat out until the last moment, is what stops the overshoot.
+                want_climb = std::clamp(p_.height.height_p * (target_m_ - hgt_.height_m()),
+                                        -p_.height.climb_down_max, p_.takeoff_climb);
+                // Arrived. Just change mode: the height loop keeps what it has learned about this drone
+                // on the way up, which is worth more than starting again from the guessed hover throttle.
+                if (hgt_.height_m() >= target_m_ - 0.15) mode_ = Mode::Hold;
+            } else if (mode_ == Mode::Landing) {
+                want_climb = -p_.land_climb;
+                // It has landed when it stops going down even though we are still asking it to. Wait a
+                // moment before believing it, so a gust or a bounce does not look like the ground.
+                landed_still_s_ = (hgt_.climb_mps() > -0.12) ? landed_still_s_ + dt : 0;
+                if (landed_still_s_ > 0.7) { mode_ = Mode::Landed;  armed_ = false;  pos_mode_ = PosMode::Off;  auto_hold_ = false; }
+            }
+            throttle = height_.update(hgt_.height_m(), hgt_.climb_mps(), target_m_, dt, want_climb);
+            if (est_.ready()) {
+                const Euler e = to_euler(est_.attitude());
+                throttle /= std::max(0.5, std::cos(e.roll) * std::cos(e.pitch));
+            }
+            throttle = std::min(throttle, 1.0);
+        }
+
+        // Position: when asked, the roll and pitch come from the position loops (the yaw is still the caller's)
+        if (mission_running_ && dt > 0) run_mission(dt);
+        if (auto_hold_ && nav_.ready() && nav_.healthy()) hold_position();       // first chance after take-off: stay over this spot
+        bool pos_now = pos_mode_ != PosMode::Off && nav_.healthy() && est_.ready() && dt > 0;
+        if (pos_now) {
+            if (!pos_was_active_) {                                  // the GPS has just come back: stay where we are now
+                pos_ctrl_.reset();
+                if (pos_mode_ == PosMode::Hold) { pos_n_ = nav_.north_m();  pos_e_ = nav_.east_m(); }
+            }
+            double an, ae;
+            pos_ctrl_.update(nav_.north_m(), nav_.east_m(), nav_.vel_n(), nav_.vel_e(), pos_n_, pos_e_, dt, an, ae);
+            const double yaw = to_euler(est_.attitude()).yaw;
+            const double fwd = an * std::cos(yaw) + ae * std::sin(yaw);       // the push, split into nose-forward and to-the-right
+            const double rgt = -an * std::sin(yaw) + ae * std::cos(yaw);
+            q_target_ = from_euler(std::atan(rgt / 9.80665), -std::atan(fwd / 9.80665), yaw_cmd_);    // nose DOWN = pitch minus = forward
+            attitude_mode_ = true;
+            if (pos_mode_ == PosMode::GoTo && dist_to_target() < 0.5 && std::hypot(nav_.vel_n(), nav_.vel_e()) < 0.5) pos_mode_ = PosMode::Hold;
+        } else if (pos_mode_ != PosMode::Off) {
+            pos_ctrl_.reset();
+            q_target_ = from_euler(roll_cmd_, pitch_cmd_, yaw_cmd_);          // no GPS: just stay level as told
+        }
+        pos_was_active_ = pos_now;
+
+        Vec3 want_rate = target_rate_;                // what turning rate do we want right now?
+        if (attitude_mode_)                           // told an angle: the attitude loop decides
+            want_rate = est_.ready() ? att_.update(est_.attitude(), q_target_) : Vec3{};
+
+        Vec3 d = rate_.update(want_rate, imu.gyro, dt);                          // roll, pitch, yaw pushes
+        MixResult r = mix(p_.mixer, throttle, d.x, d.y, d.z, p_.motor_min);     // -> four motor commands
+        m.u = r.u;
+        limited_ = r.limited;
+    } else {
+        rate_.reset();  landed_still_s_ = 0;                                // no sensor: forget the I part, motors stay stopped
+        have_last_ = false;
+    }
+    hal.write_motors(m);
+}
+
+// ---- missions (piece 41) ----
+Flight::MissionStart Flight::start_mission(int first) {
+    if (!armed_) return MissionStart::NotArmed;
+    if (!nav_.healthy()) return MissionStart::NoGps;
+    if (mission_.empty() || first < 0 || first >= (int)mission_.size()) return MissionStart::Empty;
+    if (mode_ != Mode::Hold) return MissionStart::NotFlying;          // be in the air and holding a height first
+    if (p_.arm_check > 0.5 && !compass_ok()) return MissionStart::BadCompass;
+    for (const Waypoint& w : mission_) {
+        double n, e;  nav_.to_local(w.lat_deg, w.lon_deg, n, e);
+        if (!(w.land && w.lat_deg == 0 && w.lon_deg == 0) && std::hypot(n, e) > 2000) return MissionStart::TooFar;
+        if (!(w.land && w.lat_deg == 0 && w.lon_deg == 0) && ((p_.fence_radius > 0 && std::hypot(n, e) > p_.fence_radius) || (p_.fence_alt > 0 && w.height_m > p_.fence_alt))) return MissionStart::OutsideFence;
+    }
+    mission_running_ = true;  mission_done_ = false;  mission_idx_ = first;  leg_started_ = false;  wait_s_ = 0;  auto_hold_ = false;
+    return MissionStart::Ok;
+}
+
+void Flight::run_mission(double dt) {
+    if (!nav_.healthy()) return;                                      // no GPS: wait (the position code keeps it level)
+    const Waypoint& w = mission_[mission_idx_];
+    if (!leg_started_) {                                              // set the target once per leg
+        double n, e;
+        if (w.land && w.lat_deg == 0 && w.lon_deg == 0) { n = nav_.north_m();  e = nav_.east_m(); }       // "land right here"
+        else nav_.to_local(w.lat_deg, w.lon_deg, n, e);
+        pos_n_ = n;  pos_e_ = e;  pos_mode_ = PosMode::GoTo;  pos_ctrl_.reset();
+        if (!w.land) target_m_ = std::clamp((double)w.height_m, 0.5, 100.0);
+        leg_started_ = true;  wait_s_ = 0;
+    }
+    const double speed = std::hypot(nav_.vel_n(), nav_.vel_e());
+    const bool near = dist_to_target() < (w.land ? 1.0 : p_.wp_radius) && (!w.land || speed < 0.7);
+    const bool high = w.land || std::fabs(hgt_.height_m() - target_m_) < 1.0;
+    if (!(near && high)) return;
+    wait_s_ += dt;
+    if (wait_s_ < w.hold_s) return;
+    reached_seq_ = mission_idx_;  ++reached_serial_;
+    if (w.land) { mission_running_ = false;  mission_done_ = true;  mode_ = Mode::Landing;  landed_still_s_ = 0;  return; }
+    if (mission_idx_ + 1 >= (int)mission_.size()) { mission_running_ = false;  mission_done_ = true;  return; }    // the last one: stay there
+    ++mission_idx_;  leg_started_ = false;
+}
+
+// ---- before arming (piece 42) ----
+bool Flight::compass_ok() const {
+    if (!mag_.ready() || !yaw_synced_) return false;
+    if (imu_us_ > mag_.last_us() && imu_us_ - mag_.last_us() > 1000000) return false;      // no new reading for a second
+    const Vec3 f = mag_.field_body_ut();
+    const double strength = std::sqrt(f.x * f.x + f.y * f.y + f.z * f.z);
+    if (!(strength > 20.0 && strength < 80.0)) return false;                                  // the earth's field is 25 to 65 microtesla
+    return std::fabs(yaw_err_) < 0.5;                                                         // about 30 degrees
+}
+
+Flight::ArmCheck Flight::check_arm() const {
+    if (!imu_ok_ || !est_.ready()) return ArmCheck::NoImu;
+    if (!hgt_.ready()) return ArmCheck::NoBaro;
+    if (p_.arm_check < 0.5) return ArmCheck::Ok;                      // bench work: only the sensors above are required
+    const Euler e = to_euler(est_.attitude());
+    if (std::fabs(e.roll) > 0.35 || std::fabs(e.pitch) > 0.35) return ArmCheck::NotLevel;
+    if (gyro_mag_ > 0.3) return ArmCheck::Moving;
+    if (!nav_.healthy()) return ArmCheck::NoGps;
+    if (!mag_.ready() || !yaw_synced_ || (imu_us_ > mag_.last_us() && imu_us_ - mag_.last_us() > 1000000)) return ArmCheck::NoCompass;
+    if (!compass_ok()) return ArmCheck::CompassOff;
+    return ArmCheck::Ok;
+}
+
+const char* Flight::arm_check_text(ArmCheck c) {
+    switch (c) {
+        case ArmCheck::Ok:         return "ready";
+        case ArmCheck::NoImu:      return "gyro and accelerometer not ready";
+        case ArmCheck::NoBaro:     return "barometer not ready";
+        case ArmCheck::NotLevel:   return "not level (over 20 degrees)";
+        case ArmCheck::Moving:     return "moving: keep it still";
+        case ArmCheck::NoGps:      return "waiting for a GPS fix";
+        case ArmCheck::NoCompass:  return "no compass reading";
+        case ArmCheck::CompassOff: return "compass disagrees with the gyro (interference?)";
+    }
+    return "?";
+}
