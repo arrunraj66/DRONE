@@ -1,0 +1,10 @@
+# batteries.csv: flight packs. Empty = unknown. nominal_v is per cell. wh is the maker's listed energy where it gave one (the test checks it against cells x volts x Ah).
+# c_cont = continuous discharge rating in C (amps = C x Ah). resistance is not given by most makers; mass is the whole pack with leads.
+id,maker,model,chem,cells,mah,nominal_v,c_cont,mass_g,wh,tag,source
+turnigy_5000_4s_25c,Turnigy,5000 mAh 4S 25C,LiPo,4,5000,3.7,25,552,,shop,claude/quad_fc_59_parts_research.md
+turnigy_graphene_5000_4s,Turnigy,Graphene 5000 mAh 4S,LiPo,4,5000,3.7,,495,,shop,claude/quad_fc_59_parts_research.md
+gensace_5000_4s_50c,Gens Ace,5000 mAh 4S 50C,LiPo,4,5000,3.7,50,563,,shop,claude/quad_fc_59_parts_research.md
+tattu_10000_4s_25c,Tattu,10000 mAh 4S 25C,LiPo,4,10000,3.7,25,940,148,shop,claude/quad_fc_59_parts_research.md
+maxamps_4000_3s,MaxAmps,4000 mAh 3S LiPo,LiPo,3,4000,3.7,,,44.4,maker,claude/quad_fc_59_parts_research.md (internal resistance about 9 mohm)
+maxamps_4000_5s_liion,MaxAmps,4000 mAh 5S Li-ion,Li-ion,5,4000,3.6,,,72,maker,claude/quad_fc_59_parts_research.md (internal resistance about 15 mohm)
+maxamps_5000_4s_lifepo4,MaxAmps,5000 mAh 4S LiFePO4,LiFePO4,4,5000,3.2,,560,,maker,claude/quad_fc_59_parts_research.md

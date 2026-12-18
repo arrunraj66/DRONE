@@ -1,0 +1,12 @@
+# mags.csv: magnetometer (compass) chips. Empty = unknown. Ranges in micro-tesla (1 gauss = 100 uT), noise_ut = noise in micro-tesla.
+# Earth's field is about 25-65 uT, so a +-800 uT range is plenty; noise and drift decide the heading, not the range.
+id,maker,model,range_xy_ut,range_z_ut,resolution_ut,noise_ut,bits,odr_hz,vdd_min,vdd_max,current_ua,size_mm,tag,source
+isentek_ist8310,iSentek,IST8310,1600,2500,0.3,,14,,1.72,3.6,,3x3x1,table,groups.google.com/g/drones-discuss (iSentek IST8310 datasheet v1.2 and the IST8310 vs HMC5883 comparison sheet)
+qst_qmc5883l,QST,QMC5883L,800,800,0.2,,16,200,,,,,maker,forums.parallax.com QMC5883L datasheet (range +-8 gauss; 2 mG resolution; most boards sold as HMC5883L are this chip)
+bosch_bmm150,Bosch Sensortec,BMM150,1300,2500,0.3,,,,1.62,3.6,,,table,cdn.sparkfun.com/assets/6/6/6/c/f/BMM150_Datasheet.pdf
+bosch_bmm350,Bosch Sensortec,BMM350,,,,0.19,,,,,200,1.28x1.28x0.5,table,bosch-sensortec.com product selector (noise 190 nT on X/Y and 450 nT on Z; 200 uA normal mode; 130 uA low power)
+akm_ak09916,AKM,AK09916,4900,4900,,,,,,,,,shop,microcontrollerslab.com magnetometer buying guide (inside the ICM-20948)
+honeywell_hmc5883l,Honeywell,HMC5883L,810,810,,,12,,,,,,shop,microcontrollerslab.com magnetometer buying guide (range +-0.88 to +-8.1 gauss; discontinued years ago)
+st_lis3mdl,STMicroelectronics,LIS3MDL,,,,,,,,,,,shop,drones-discuss HMC5983 replacement thread (more noisy than HMC5983 and needs a temperature calibration)
+pni_rm3100,PNI,RM3100,,,,,,,,,,,shop,docs.px4.io magnetometer drivers list (industrial part; numbers not read)
+memsic_mmc5983ma,MEMSIC,MMC5983MA,,,,,18,,,,,,shop,microcontrollerslab.com magnetometer buying guide

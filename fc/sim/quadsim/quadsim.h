@@ -4,6 +4,7 @@
 #include "battery.h"
 #include "wind.h"
 #include "cfg.h"
+#include "obstacles.h"
 #include "quat.h"
 
 struct QuadParams {
@@ -51,6 +52,8 @@ public:
     WindParams wind;                                           // moving air. Not from vehicle.cfg: the wind belongs to
                                                                // the DAY, not to the drone. Set it and it blows.
     Vec3 wind_now() const { return gusts_.velocity(wind); }    // where the air is going right now, world NED
+    Obstacles obstacles;                                       // buildings, pillars, wind zones (piece 48). Empty = an empty world, exactly as before
+    double obstacle_depth() const;                             // how far the deepest touching point sinks into a solid right now, m (0 = touching nothing)
     Vec3 accel_body() const { return accel_body_; }            // what an accelerometer would read
     double volts() const { return volts_; }                    // what the battery reads right now, under load
     double amps() const { return amps_; }                      // what the four motors are drawing right now

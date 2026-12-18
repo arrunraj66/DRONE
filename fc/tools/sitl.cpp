@@ -7,6 +7,7 @@
 //   ./build/sitl --perfect             fly with a perfect IMU instead of the noisy one of sim_sensors.cfg
 //   ./build/sitl --to 127.0.0.1:14550 --listen 14540
 //   ./build/sitl --serial /dev/ttyUSB0 --baud 57600     talk over a serial port instead of UDP (piece 44)
+//   ./build/sitl --tcp 5760                             be a TCP server, like ArduPilot's simulator: Mission Planner connects to it (piece 58)
 #include <algorithm>
 #include <memory>
 #include <chrono>
@@ -24,13 +25,14 @@
 #include "run_setup.h"
 #include "sim_extras.h"
 #include "serial_transport.h"
+#include "tcp_server_transport.h"
 #include "udp_transport.h"
 
 static volatile std::sig_atomic_t g_stop = 0;
 static void on_signal(int) { g_stop = 1; }
 
 int main(int argc, char** argv) {
-    bool perfect = false;  double seconds = 1e18, speed = 1.0;  int listen_port = 14540, to_port = 14550, baud = 57600;  std::string to_host = "127.0.0.1", serial_dev;
+    int tcp_port = 0;  bool perfect = false;  double seconds = 1e18, speed = 1.0;  int listen_port = 14540, to_port = 14550, baud = 57600;  std::string to_host = "127.0.0.1", serial_dev;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--seconds" && i + 1 < argc) seconds = std::atof(argv[++i]);
@@ -39,6 +41,7 @@ int main(int argc, char** argv) {
         else if (a == "--listen" && i + 1 < argc) listen_port = std::atoi(argv[++i]);
         else if (a == "--serial" && i + 1 < argc) serial_dev = argv[++i];
         else if (a == "--baud" && i + 1 < argc) baud = std::atoi(argv[++i]);
+        else if (a == "--tcp" && i + 1 < argc) tcp_port = std::atoi(argv[++i]);
         else if (a == "--to" && i + 1 < argc) {
             const std::string t = argv[++i];  const auto c = t.find(':');
             to_host = t.substr(0, c);  if (c != std::string::npos) to_port = std::atoi(t.c_str() + c + 1);
@@ -67,7 +70,12 @@ int main(int argc, char** argv) {
     hal.sim().set_motor_speed_to(0);
     Flight flight(fp);
     std::unique_ptr<Transport> wire_owner;
-    if (!serial_dev.empty()) {
+    if (tcp_port > 0) {
+        auto t = std::make_unique<TcpServerTransport>(tcp_port);
+        if (!t->ok()) return 1;
+        wire_owner = std::move(t);
+        std::printf("sitl: TCP server on port %d (connect Mission Planner with TCP, host 127.0.0.1), %d saved numbers loaded, %.0fx speed\n", tcp_port, loaded, speed);
+    } else if (!serial_dev.empty()) {
         auto s = std::make_unique<SerialTransport>(serial_dev, baud);
         if (!s->ok()) return 1;
         wire_owner = std::move(s);

@@ -1,0 +1,43 @@
+# motors.csv: one motor per line. Empty = unknown (never guessed). Units: kv rpm/V, mass g, r_mohm milliohm, idle_a at idle_v, amps, watts, claim_thrust_g = the maker's headline max thrust.
+# tag: table = read from a maker load-test table; maker = maker page; shop = shop page only; the source column says where. Real rpm and thrust live in motor_tests.csv.
+id,maker,model,kv,mass_g,r_mohm,idle_a,idle_v,cont_a,peak_a,power_w,cells_min,cells_max,claim_thrust_g,prop,esc,tag,source
+tmotor_air2216ii_920,T-Motor,AIR2216II,920,64,115,0.8,10,,17,272,4,4,,T1045,,table,store.tmotor.com/goods.php?id=1220
+tmotor_mn3508_700,T-Motor,MN3508,700,104,72,0.5,10,23,,510,3,4,1800,P15*5,AIR 20A 3-4S,table,store.tmotor.com/goods.php?id=354
+tmotor_mn3508_580,T-Motor,MN3508,580,103,,,,,,,,,1800,P15*5,AIR 20A 3-4S,table,store.tmotor.com/goods.php?id=354
+tmotor_mn3510_700,T-Motor,MN3510,700,118,50,,,,,,,,1900,P15*5,,table,store.tmotor.com/goods.php?id=337
+tmotor_mn3110_470,T-Motor,MN3110,470,,135,,,,,,,,1200,P15*5,AIR 20A 3-4S,table,store.tmotor.com/goods.php?id=334
+tmotor_mn4010_370,T-Motor,MN4010,370,,,,,,,,,,2200,P16*5.4,AIR 40A 2-6S,table,store.tmotor.com/goods.php?id=341
+tmotor_mn4012_340,T-Motor,MN4012,340,,,,,,,,,,2600,P16*5.4,,maker,store.tmotor.com/product/mn4012-kv340-motor-navigator-type.html
+tmotor_mn4014_400,T-Motor,MN4014,400,171,,1.3,10,30,,900,4,8,3300,P17*5.8,AIR 40A 2-6S,table;claim 2.4 or 3.3 kg,store.tmotor.com/goods.php?id=348
+tmotor_mn4110_300,T-Motor,MN4110,300,,,,,,,,,,3800,P17*5.8,FLAME 60A 12S V2.0,maker,store.tmotor.com/goods.php?id=1203
+tmotor_mn4116_450,T-Motor,MN4116,450,212,,,,,,,6,6,5100,P16-18,,maker,store.tmotor.com/goods.php?id=1205
+tmotor_mn501s_240,T-Motor,MN501-S,240,,,,,,,,,,5200,MF1503,ALPHA 60A 12S V1.2,maker,store.tmotor.com/product/u8-2-x-standard-integrated-propulsion.html
+tmotor_mn605s_170,T-Motor,MN605-S,170,,,,,,,,,,,P22*6.6,ALPHA 60A 12S V1.2,maker,store.tmotor.com/product/u8-2-x-standard-integrated-propulsion.html
+tmotor_u8lite_85,T-Motor,U8 Lite,85,243,225,0.5,18,,19.1,916.8,12,12,7300,G28*9.2,ALPHA 60A 12S V1.2,table,store.tmotor.com/product/u8-lite-kv85-u-efficiency.html
+tmotor_u8litel_95,T-Motor,U8 Lite L,95,,,,,,,,,,11200,G29*9.5,,table,store.tmotor.com/goods.php?id=1081
+tmotor_v2812_925,T-Motor,V2812,925,78.6,,1.16,10,,41.4,1013.3,6,6,,,,table,store.tmotor.com/product/v2812-fpv-motor.html
+tmotor_v2812_1155,T-Motor,V2812,1155,78,,1.52,10,,63.1,1520.6,6,6,,,,table,store.tmotor.com/product/v2812-fpv-motor.html
+iflight_xing2_2207_1855,iFlight,XING2 2207,1855,31.6,50,,,,35.08,841.9,6,6,,5 inch,,table,shop.iflight.com/xing2-2207-4s-6s-fpv-motor-unibell-pro1464
+iflight_xing2_2207_2755,iFlight,XING2 2207,2755,31.6,41.5,,,,40.35,645.6,4,4,,5 inch,,table,shop.iflight.com/xing2-2207-4s-6s-fpv-motor-unibell-pro1464
+iflight_xingepro_2207_1800,iFlight,XING-E Pro 2207,1800,33.8,81.5,1.1,10,,35.22,845.3,2,6,,5 inch,,shop,readymaderc.com/products/details/86755
+iflight_xing2_2405_1800,iFlight,XING2 2405,1800,30.7,,,,,,,4,6,,5 inch,,shop,getfpv.com/motors/mini-quad-motors/iflight-xing2-2405-1800kv-1950kv-motor-unibell.html
+sunnysky_x2216_950,SunnySky,X2216,950,69,,0.7,10,34,,480,3,4,,APC 1047,50A,shop,buddyrc.com/products/sunnysky-x2216
+sunnysky_x2216_880,SunnySky,X2216,880,67.5,,,,,,450,3,4,,APC 1047,50A,shop,buddyrc.com/products/sunnysky-x2216-v3-brushless-motors-long-shaft-version
+holybro_2216_920,Holybro,2216,920,,,,,,,,3,4,,10x4.5,BLHeli_S 20A,shop,flyingtech.co.uk/product/holybro-brushless-motor-2216-920kv-cw-ccw
+dji_e800_350,DJI,E800 motor,350,106,,,,,,,,,,13x4.5,,maker,dji.com/product/e800/spec
+hw_x8g2_100,Hobbywing,X8 G2 system,100,,,,,,,,,,17500,MFP 30x11S,integrated,maker,hobbywing.com X8 G2 specification PDF
+hw_x6plus_150,Hobbywing,XRotor X6 Plus,150,,,,,,,,12,14,11800,HW 24x8,integrated,table,hobbywing.com/en/products/xrotor-x6-plus269
+hw_x8_100,Hobbywing,XRotor X8,100,,,,,,,,12,12,15000,HW 30x11,integrated,table,hobbywing.com/en/products/xrotor-x8108
+hw_x9plus_100,Hobbywing,XRotor X9 Plus,100,,,,,,,,12,14,27000,MFP 36x19,XRotor 120A FOC,maker,hobbywing.com X9 Plus specification PDF
+hw_m6208_155,Hobbywing,M6208 UL,155,,,,,,,,12,12,,MP21*6.3,XRotor Pro H60A 14S,maker,hobbywing.com/en/products/m-6208-ul
+hw_m6208_310,Hobbywing,M6208 UL,310,,,,,,,,6,6,,MP21*6.3,XRotor Pro H60A 6S,maker,hobbywing.com/en/products/m-6208-ul
+hw_m4006hp_330,Hobbywing,M4006 HP,330,,,,,,,,6,6,,MP16*5.4,XRotor Pro H40A 6S,maker,hobbywing.com/en/products/hm40061
+hw_m8108_85,Hobbywing,M8108,85,270,,,,,,,12,12,,MSC28x9.2,XRotor Pro H60A 14S,maker,hobbywing.com/en/products/m8108
+hw_m8108_100,Hobbywing,M8108,100,271,,,,,,,12,12,,MSC28x9.2,XRotor Pro H60A 14S,maker,hobbywing.com/en/products/m8108
+hw_m8110l_95,Hobbywing,M8110 Light,95,,,,,,,,12,12,,28x9.2,XRotor Pro H60A 14S,maker,hobbywing.com/en/products/m8110u
+hw_m6210hp_170,Hobbywing,M6210 HP,170,,,,,,,,12,12,,MP21*6.3,XRotor Pro H60A 14S,maker,hobbywing.com/en/products/m6210hp
+hw_m6210hp_320,Hobbywing,M6210 HP,320,,,,,,,,6,6,,MP21*6.3,XRotor Pro H60A 6S,maker,hobbywing.com/en/products/m6210hp
+hw_c6225_200,Hobbywing,C6225,200,530,,,,,,,12,12,,20x10,XRotor Pro H130A 14S,maker,hobbywing.com/en/products/c6225
+scorpion_hkiv4025_520,Scorpion,HKIV-4025,520,347,22,1.81,10,65,,2886,,12,,,,maker,scorpionsystem.com/catalog/helicopter/motors_4/hkiv-40
+scorpion_hkiv4025_850,Scorpion,HKIV-4025,850,347,9,3.69,10,95,110,2812,,8,,,,maker,scorpionsystem.com/catalog/helicopter/motors_4/hkiv-40
+scorpion_hkiv4025_1100,Scorpion,HKIV-4025,1100,347,6,5.29,10,100,130,2220,,6,,,,maker,scorpionsystem.com/catalog/helicopter/motors_4/hkiv-40

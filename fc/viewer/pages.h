@@ -13,9 +13,16 @@
 
 namespace gui {
 
-constexpr int N_PAGES = 4;
+constexpr int N_PAGES = 8;                  // 0 FLIGHT, 1 VEHICLE, 2 SENSORS, 3 HELP, 4 WORLD, 5 PID, 6 KALMAN, 7 HITL
+constexpr int RAIL_ORDER[N_PAGES] = {0, 1, 4, 2, 5, 6, 7, 3};      // the order on the side rail; the page numbers stay as they were
+inline int rail_pos(int page) {
+    for (int i = 0; i < N_PAGES; ++i) {
+        if (RAIL_ORDER[i] == page) return i;
+    }
+    return 0;
+}
 inline const char* page_name(int i) {
-    static const char* n[N_PAGES] = {"FLIGHT", "VEHICLE", "SENSORS", "HELP"};
+    static const char* n[N_PAGES] = {"FLIGHT", "VEHICLE", "SENSORS", "HELP", "WORLD", "PID", "KALMAN", "HITL"};
     return n[i];
 }
 
@@ -28,9 +35,9 @@ struct Pager {
     void go(int p) {
         p = ((p % N_PAGES) + N_PAGES) % N_PAGES;
         if (p == cur) return;
-        prev = cur;  cur = p;  dir = cur > prev ? 1 : -1;  t = 0;
+        prev = cur;  cur = p;  dir = rail_pos(cur) > rail_pos(prev) ? 1 : -1;  t = 0;
     }
-    void step(int d) { go(cur + d); }
+    void step(int d) { go(RAIL_ORDER[((rail_pos(cur) + d) % N_PAGES + N_PAGES) % N_PAGES]); }
     void update(float dt) {
         if (t < 1) t = std::min(1.0f, t + dt / SECONDS);
         if (t >= 1) prev = -1;
@@ -212,8 +219,8 @@ inline void help_panel(float W) {
     };
     static const Row look[] = {
         {"F5-F8", "jump to a page"},         {"TAB  SHIFT+TAB", "next / previous page"}, {", .", "previous / next page"},
-        {"F2", "head-up display on / off"},  {"F3", "neon / daylight scene"},     {"V", "next drone model"},
-        {"P", "next colour theme"},          {"F1", "old keyboard menu"},          {"1-9", "barometer keys, see SENSORS"},
+        {"F2", "HUD: auto / on / off"},  {"F3", "neon / daylight scene"},     {"V", "next drone model"},
+        {"P", "next colour theme"},          {"F4", "fold the side rail"},          {"1-9", "barometer keys, see SENSORS"},
     };
     heading("FLY");
     ImGui::Separator();

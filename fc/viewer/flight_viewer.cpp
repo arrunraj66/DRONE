@@ -22,7 +22,18 @@
 #include "flight_panel.h"
 #include "hud.h"
 #include "neon.h"
+#include "geo.h"
+#include "world_draw.h"
+#include "world_panel.h"
+#include "world_page.h"
+#include "pid_page.h"
+#include "props_draw.h"
+#include "props_panel.h"
 #include "pages.h"
+#include "rail.h"
+#include "subtabs.h"
+#include "drone_pages.h"
+#include "build_page.h"
 #ifdef HAVE_MAVLINK
 #include "mav_vehicle.h"
 #include "param_table.h"
@@ -139,11 +150,39 @@ int main(int argc, char** argv) {
     geo::Origin mav_home;  mav_home.lat_deg = sim_cfg.num("gps.origin_lat_deg");  mav_home.lon_deg = sim_cfg.num("gps.origin_lon_deg");
     mav_home.alt_m = sim_cfg.num("gps.origin_alt_m");
 #endif
+    // The world (piece 48): buildings, trees, wind columns, pads, no-fly circles and the weather of the day. It is read from world.cfg
+    // next to vehicle.cfg; without that file the built-in demo town is used. The solid parts go to the simulator at every restart.
+    World world;
+    gui::WorldEditUi wed;                                   // the EDITOR tab: tool, selection, map camera
+    std::string world_path;                                 // where Save writes the world
+    {   std::string p = argc > 1 ? argv[1] : CFG_PATH;  const size_t sl = p.find_last_of('/');
+        world_path = (sl == std::string::npos ? std::string() : p.substr(0, sl + 1)) + "world.cfg";  }
+    {   std::string wpath = argc > 1 ? argv[1] : CFG_PATH;
+        const size_t slash = wpath.find_last_of('/');
+        wpath = (slash == std::string::npos ? std::string() : wpath.substr(0, slash + 1)) + "world.cfg";
+        try { world = World::load(wpath);  std::printf("world: %s (%zu buildings, %zu trees and pillars, %zu wind columns)\n", wpath.c_str(), world.solid.boxes.size(), world.solid.cyls.size(), world.solid.zones.size()); }
+        catch (const std::exception& e) { std::fprintf(stderr, "%s\nusing the built-in demo town instead\n", e.what());  world = World::demo(); }
+    }
+    gui::WorldUi wui;  wui.time = (float)world.time_h;  wui.fog = (float)world.fog;  wui.rain = (float)world.rain;
+    geo::Origin arena_origin;  arena_origin.lat_deg = sim_cfg.num("gps.origin_lat_deg");  arena_origin.lon_deg = sim_cfg.num("gps.origin_lon_deg");  arena_origin.alt_m = sim_cfg.num("gps.origin_alt_m");
+    bool was_hit = false;
+    // Movable objects (piece 49): cubes, cylinders, poles, pads, a rover you drive. Saved in props.cfg next to vehicle.cfg.
+    std::vector<Prop> props;
+    gui::PropsUi pui;
+    std::string props_path;
+    {   std::string pp = argc > 1 ? argv[1] : CFG_PATH;
+        const size_t sl = pp.find_last_of('/');
+        props_path = (sl == std::string::npos ? std::string() : pp.substr(0, sl + 1)) + "props.cfg";
+        try { if (props_load(props_path, &props)) std::printf("props: %s (%zu objects)\n", props_path.c_str(), props.size()); }
+        catch (const std::exception& e) { std::fprintf(stderr, "%s\nstarting with no props\n", e.what()); }
+    }
+
     auto restart = [&]() {                          // new world, new flight code, drone hovering 3 m up
         rs.sensors = imu_on > 0.5 ? imu_cfg : SensorParams{};
         hal = std::make_unique<HalSim>(qp, rs);
         hal->enable_gps(GpsParams::from_cfg(sim_cfg), gps_rate_from_cfg(cfg), rs.seed);     // a GPS receiver (finds its fix after a few seconds)
         hal->sim().wind = weather;                  // a restart keeps the weather you set
+        hal->sim().obstacles = wui.on ? world.solid : Obstacles{};    // the town is solid (piece 48)
         hal->sim().set_motor_speed_to(fp.hover_throttle);  hal->sim().s.pos = {0, 0, -3.0};
         MotorCommand m;  for (auto& u : m.u) u = fp.hover_throttle;  hal->write_motors(m);
         flight = std::make_unique<Flight>(fp);
@@ -176,6 +215,12 @@ int main(int argc, char** argv) {
     // The look of the drone: V (or the LOOK lines of the menu) picks the model, P the colours. The models are only a picture.
     double look_model = dm::VISION, look_theme = 0;       // the PX4 Vision look (falls back to the camera drone if its files are missing: run tools/get_assets.sh)
     bool show_hud = true, neon_scene = true;                // F2 hides the head-up display, F3 switches between the neon scene and the daylight scene
+    int hud_mode = 0;                                       // F2: 0 = auto (shows when you start flying), 1 = always, 2 = never
+    bool hud_woken = false;                                 // auto mode: set when you fly, cleared by a restart
+    int sub_vehicle = 0, sub_sensors = 0;                   // the tab that is open inside the VEHICLE and the SENSORS page
+    int sub_world = 0;                                      // the tab that is open inside the WORLD page
+    gui::PidUi pid;                                         // the PID page: step test, graphs, tab
+    if (std::getenv("VIEWER_DAY")) neon_scene = false;     // test helper: start in the daylight scene
     gui::Pager pager;                                       // the pages of the new interface (FLIGHT, VEHICLE, SENSORS, HELP)
     dm::Rig rig{};
     for (int i = 0; i < 4; ++i) { rig.mx[i] = qp.x[i];  rig.my[i] = qp.y[i];  rig.spin[i] = qp.spin[i];  rig.w[i] = 0;  rig.angle[i] = 0; }
@@ -189,6 +234,17 @@ int main(int argc, char** argv) {
     const QuadParams qp_file = qp;
     const VehicleKnobs knobs_file = knobs_from(qp_file, cfg);
     VehicleKnobs knobs = knobs_file, knobs_prev = knobs_file;
+    gui::DroneUi dui;                               // the SELECT and DESIGN tabs: named drones, built in and from config/drones/*.drone (piece 51)
+    {   std::string cp = argc > 1 ? argv[1] : CFG_PATH;
+        const size_t sl = cp.find_last_of('/');
+        dui.folder = (sl == std::string::npos ? std::string() : cp.substr(0, sl + 1)) + "drones";
+        gui::drones_reload(dui, knobs_file);
+    }
+    gui::BuildUi bui;                               // the BUILD tab: parts from config/parts, a build, FLY THIS (piece 60b)
+    {   std::string cp = argc > 1 ? argv[1] : CFG_PATH;
+        const size_t sl = cp.find_last_of('/');
+        gui::build_init(bui, sl == std::string::npos ? std::string() : cp.substr(0, sl + 1));
+    }
     menu.add("VEHICLE", "ARM",         "",                     "M",    &knobs.arm_m,         true, 0.01,  0, 1.0);
     menu.add("VEHICLE", "WEIGHT",      "body.mass_kg",         "KG",   &knobs.mass_kg,       true, 0.1,   0, 20);
     menu.add("VEHICLE", "MAX RPM",     "motor.max_rpm",        "RPM",  &knobs.max_rpm,       true, 500,   0, 60000);
@@ -231,9 +287,16 @@ int main(int argc, char** argv) {
         if (pressed_once(GLFW_KEY_C)) follow = !follow;
         {   // the sensor menu
             bool menu_changed = false;
-            if (pressed_once(GLFW_KEY_F1)) menu.visible = !menu.visible;
-            if (pressed_once(GLFW_KEY_F2)) show_hud = !show_hud;
+            if (pressed_once(GLFW_KEY_F2)) {
+                hud_mode = (hud_mode + 1) % 3;
+                std::printf("head-up display: %s\n", hud_mode == 0 ? "auto (appears when you start flying)" : hud_mode == 1 ? "always on" : "off");
+            }
+            if (sim_time < 0.05) hud_woken = false;                                // a restart hides the display again
+            if (flight->mode() != Flight::Mode::Stick || held(GLFW_KEY_J) || held(GLFW_KEY_L) || held(GLFW_KEY_I) || held(GLFW_KEY_K) ||
+                held(GLFW_KEY_U) || held(GLFW_KEY_O) || held(GLFW_KEY_Z) || held(GLFW_KEY_X)) hud_woken = true;      // a key on the stick, or take off, hold, land
+            show_hud = hud_mode == 1 || (hud_mode == 0 && hud_woken);
             if (pressed_once(GLFW_KEY_F3)) neon_scene = !neon_scene;
+            if (pressed_once(GLFW_KEY_F4)) gui::rail_open() = !gui::rail_open();
             {   // moving between the pages
                 const bool shift = glfwGetKey(win, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(win, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
                 if (pressed_once(GLFW_KEY_F5)) pager.go(0);
@@ -293,6 +356,7 @@ int main(int argc, char** argv) {
         roll_t  = (held(GLFW_KEY_L) ? STICK : 0) - (held(GLFW_KEY_J) ? STICK : 0);       // L right side down, J left side down
         pitch_t = (held(GLFW_KEY_K) ? STICK : 0) - (held(GLFW_KEY_I) ? STICK : 0);       // I nose down (forward), K nose up (back)
         double yaw_rate = ((held(GLFW_KEY_O) ? 1 : 0) - (held(GLFW_KEY_U) ? 1 : 0)) * (30.0 / R2D);   // O turn right, U turn left
+        gui::pid_step_command(pid, sim_time, roll_t, pitch_t);      // a PID step test takes over roll or pitch while it runs
         // Z and X still work, but only while nobody has asked the drone to fly itself (piece 38).
         if (held(GLFW_KEY_Z) || held(GLFW_KEY_X)) flight->fly_by_stick();
         throttle = fp.hover_throttle + (held(GLFW_KEY_Z) ? 0.04 : 0) - (held(GLFW_KEY_X) ? 0.04 : 0);   // Z more, X less
@@ -310,6 +374,7 @@ int main(int argc, char** argv) {
             flight->set_attitude_target(throttle, roll_t, pitch_t, yaw_target);
             hal->tick();                            // the world moves one flight tick and makes a new IMU sample
             flight->step(*hal);                     // the flight code reads it and writes the motors
+            gui::pid_record(pid, sim_time + LOOP, roll_t, pitch_t, yaw_target, flight->estimator().attitude(), hal->sim().s.q, hal->sim().s.omega, flight->params().att);
 #ifdef HAVE_MAVLINK
             mav.service(*flight, *hal, extras_from_sim(*hal, mav_home, qp));   // telemetry out, commands in
 #endif
@@ -370,11 +435,13 @@ int main(int argc, char** argv) {
 
         int w, h;
         glfwGetFramebufferSize(win, &w, &h);
+        if (pager.cur == 4 && sub_world == 2) gui::world_editor_camera(wed, cam, (double)w / (double)h);      // the map: straight down from above
         glViewport(0, 0, w, h);
         const bool neon_on = neon_scene && (int)look_model != dm::WIRE;
         if (neon_on) glClearColor(0.004f, 0.010f, 0.028f, 1.0f);  else glClearColor(0.53f, 0.81f, 0.92f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         if (neon_on) neon::sky();
+        if (!neon_on && wui.on && (int)look_model != dm::WIRE) wd::day_sky(world);     // the daylight sky follows the hour
 
         const double fov_deg = 60, near_d = 0.1, far_d = 400;
         double top = near_d * std::tan(fov_deg * 3.14159265358979 / 360.0);
@@ -391,9 +458,27 @@ int main(int argc, char** argv) {
 
         if (neon_on) { neon::grid(cam.x, cam.z);  neon::origin_marks(glfwGetTime()); }
         else {
-            if ((int)look_model != dm::WIRE) dm::draw_ground();     // a filled ground under the grid lines
+            if (wui.on) wd::fog_on(world);
+            if ((int)look_model != dm::WIRE) { if (wui.on) wd::day_ground(world);  else dm::draw_ground(); }     // a filled ground under the grid lines
             draw_grid(40);
             draw_axes();
+        }
+        if (wui.on) {                                           // the town, and the arena (fence, home, mission route)
+            world.time_h = wui.time;  world.fog = wui.fog;  world.rain = wui.rain;
+            const bool style_neon = neon_on || (int)look_model == dm::WIRE;
+            wd::draw_world(world, style_neon, glfwGetTime());
+            wd::fog_off();
+            if (wui.arena) {
+                static std::vector<wd::Waypt> path;
+                path.clear();
+                for (const Waypoint& wp : flight->mission()) {
+                    double n = 0, e = 0;
+                    if (wp.land && wp.lat_deg == 0 && wp.lon_deg == 0) { if (!path.empty()) { n = path.back().north;  e = path.back().east; } }
+                    else { const Vec3 l = geo::to_local(wp.lat_deg, wp.lon_deg, 0, arena_origin);  n = l.x;  e = l.y; }
+                    path.push_back({n, e, wp.land ? 0.3 : START_HEIGHT + wp.height_m, wp.land});
+                }
+                wd::draw_arena(style_neon, glfwGetTime(), fp.fence_radius, fp.fence_alt, path, flight->mission_index(), flight->mission_running(), fp.wp_radius);
+            }
         }
         if ((int)look_model == dm::WIRE) draw_drone(qp, s.pos, s.q);
         else {
@@ -405,6 +490,10 @@ int main(int argc, char** argv) {
             dd::draw_any((int)look_model, (int)look_theme, rig, s.pos, s.q);
             if (neon_on) neon::beacon(s.pos, glfwGetTime());
         }
+
+        if (pager.cur == 4 && sub_world == 2) gui::world_editor_overlay(wed, world, glfwGetTime());      // outlines, selection, mouse point
+        wd::draw_props(props, pui.sel, neon_on || (int)look_model == dm::WIRE, glfwGetTime(), world);       // movable objects (piece 49)
+        if (wui.on) wd::rain(world, neon_on || (int)look_model == dm::WIRE, glfwGetTime(), cam.x, cam.z);
 
         if (false) {                                // piece 37: the hand-drawn panels are gone, see the Sensors window
             glDisable(GL_DEPTH_TEST);
@@ -431,6 +520,40 @@ int main(int argc, char** argv) {
             glEnable(GL_DEPTH_TEST);
         }
 
+        // solids and zones (piece 48): a bump, a no-fly circle, a wind column
+        const char* world_warn = "";
+        char world_status[96] = "clear";
+        {   const double depth = hal->sim().obstacle_depth();
+            const double speed3 = std::sqrt(s.vel.x * s.vel.x + s.vel.y * s.vel.y + s.vel.z * s.vel.z);
+            if (depth > 0.002 && !was_hit && speed3 > 0.3) std::printf("touching a solid at %.1f m/s (sunk %.0f mm)\n", speed3, depth * 1000);
+            was_hit = depth > 0.002;
+            bool in_nofly = false, in_wind = false;
+            if (wui.on) {
+                for (const Circle& c : world.nofly) if (std::hypot(s.pos.x - c.n, s.pos.y - c.e) < c.r) in_nofly = true;
+                const Vec3 ww = hal->sim().obstacles.wind_at(s.pos);
+                in_wind = ww.x != 0 || ww.y != 0 || ww.z != 0;
+            }
+            if (depth > 0.01 && speed3 > 1.0) { world_warn = "COLLISION";  std::snprintf(world_status, sizeof world_status, "COLLISION at %.1f m/s", speed3); }
+            else if (in_nofly) { world_warn = "NO-FLY ZONE";  std::snprintf(world_status, sizeof world_status, "inside a no-fly zone"); }
+            else if (in_wind) { world_warn = "WIND COLUMN";  std::snprintf(world_status, sizeof world_status, "inside a wind column"); }
+            else if (depth > 0.002) std::snprintf(world_status, sizeof world_status, "touching a solid (%.0f mm)", depth * 1000);
+        }
+        {   // movable objects (piece 49): move them, hand the solid ones to the simulator (with their speed), read the rover's controls
+            static double last_sim_time = 0;
+            const double pdt = std::max(0.0, std::min(0.1, sim_time - last_sim_time));  last_sim_time = sim_time;      // sim time, so a pause or a restart does not make them jump
+            const bool kb = !ImGui::GetIO().WantTextInput;
+            double drive = pui.drive, turn = pui.turn;
+            if (kb) {
+                if (glfwGetKey(win, GLFW_KEY_KP_8) == GLFW_PRESS) drive += 1;
+                if (glfwGetKey(win, GLFW_KEY_KP_5) == GLFW_PRESS) drive -= 1;
+                if (glfwGetKey(win, GLFW_KEY_KP_6) == GLFW_PRESS) turn += 1;
+                if (glfwGetKey(win, GLFW_KEY_KP_4) == GLFW_PRESS) turn -= 1;
+            }
+            for (Prop& p : props) p.update(pdt, drive, turn);
+            Obstacles merged = wui.on ? world.solid : Obstacles{};
+            props_to_obstacles(props, merged);
+            hal->sim().obstacles = merged;
+        }
         if (false) {                                // piece 37: replaced by the Sensors window
             glDisable(GL_DEPTH_TEST);
             glMatrixMode(GL_PROJECTION);  glLoadIdentity();  glOrtho(0, w, 0, h, -1, 1);
@@ -456,13 +579,12 @@ int main(int argc, char** argv) {
             glEnable(GL_DEPTH_TEST);
         }
 
-        if (menu.visible) menu.draw(w, h);              // the sensor menu, on top of everything
         gui::frame_begin();                             // the new interface goes over the old menu
         {
             const ImVec2 DS = ImGui::GetIO().DisplaySize;
             const float dtf = (float)std::min(dt, 0.1);
             pager.update(dtf);
-            const int clicked = gui::nav_bar(pager, DS.x, dtf, sim_time, ImGui::GetIO().Framerate, flight->armed());
+            const int clicked = gui::rail_bar(pager, DS.x, dtf, sim_time, ImGui::GetIO().Framerate, flight->armed());
             if (clicked >= 0) pager.go(clicked);
             pager.draw([&](int page, bool live) {
                 const float fade = ImGui::GetStyle().Alpha;     // the page transition's fade, for what is not a panel
@@ -486,6 +608,24 @@ int main(int argc, char** argv) {
                     }
                     gui::flight_panel(*flight, -s.pos.z, DS.x);
                 } else if (page == 1) {                         // ---- VEHICLE: the numbers of the drone, how it looks, the weather
+                    const char* const vtabs[5] = {"SELECT", "DESIGN", "BUILD", "LOOK", "NUMBERS"};
+                    if (live) gui::sub_tabs(vtabs, 5, sub_vehicle, DS.x);
+                    if (sub_vehicle == 0) {                                  // tab SELECT: pick a drone
+                        const int pick = gui::drone_select_panel(dui, knobs);
+                        if (pick >= 0 && live) { knobs = dui.list[pick].k;  apply_vehicle(nullptr, true);  restart(); }
+                    }
+                    if (sub_vehicle == 1) {                                  // tab DESIGN: change the drone, see it, save it
+                        const gui::Event dev = gui::drone_design_panel(dui, knobs, knobs_file);
+                        if (live) {
+                            if (dev.reset) { knobs = knobs_file;  apply_vehicle(nullptr, true);  restart(); }
+                            else if (dev.changed) { apply_vehicle(dev.changed, dev.released);  if (dev.released) restart(); }
+                        }
+                    }
+                    if (sub_vehicle == 2) {                                  // tab BUILD: pick parts, see the totals, fly the result
+                        VehicleKnobs fly_knobs;
+                        if (gui::build_panel(bui, knobs, &fly_knobs) && live) { knobs = fly_knobs;  apply_vehicle(nullptr, true);  restart(); }
+                    }
+                    if (sub_vehicle == 3) {                                  // tab LOOK
                     if (gui::panel_begin("APPEARANCE", ImVec2(24, gui::top_margin()), ImVec2(0, 0), 440)) {
                         gui::heading("DRONE MODEL");
                         ImGui::Separator();
@@ -493,11 +633,14 @@ int main(int argc, char** argv) {
                         ImGui::Spacing();
                         ImGui::TextDisabled("V / P change these from the keyboard");
                         ImGui::TextDisabled("F2 head-up display   F3 neon / daylight");
-                        ImGui::Checkbox("Head-up display", &show_hud);
+                        ImGui::SetNextItemWidth(150 * gui::fonts().scale);
+                        ImGui::Combo("Head-up display", &hud_mode, "auto\0always on\0off\0");
                         ImGui::SameLine();
                         ImGui::Checkbox("Neon scene", &neon_scene);
                     }
                     ImGui::End();
+                    }
+                    if (sub_vehicle == 4) {                                  // tab NUMBERS AND WEATHER
                     gui::Live liv;
                     liv.volts = hal->sim().volts();  liv.amps = hal->sim().amps();
                     liv.charge_ah = std::max(0.0, hal->sim().s.charge_ah);  liv.capacity_ah = qp.battery.capacity_ah;
@@ -508,19 +651,23 @@ int main(int argc, char** argv) {
                         if (ev.reset) { knobs = knobs_file;  apply_vehicle(nullptr, true);  restart(); }
                         else if (ev.changed) { apply_vehicle(ev.changed, ev.released);  if (ev.released) restart(); }
                     }
+                    }                                           // end of the tab NUMBERS AND WEATHER
                 } else if (page == 2) {                         // ---- SENSORS: live graphs on the left, the sensor numbers on the right
+                    const char* const stabs[4] = {"OVERVIEW", "BAROMETER", "COMPASS", "IMU"};
+                    if (live) gui::sub_tabs(stabs, 4, sub_sensors, DS.x);
                     if (gui::panel_begin("LIVE SENSORS", ImVec2(24, gui::top_margin()), ImVec2(0, 0), 560)) {
-                        ImGui::Checkbox("Barometer", &show_baro);  ImGui::SameLine();  ImGui::Checkbox("Compass", &show_mag);
-                        if (show_baro && !baro_pts.empty())
+                        if (sub_sensors == 0) { ImGui::Checkbox("Barometer", &show_baro);  ImGui::SameLine();  ImGui::Checkbox("Compass", &show_mag); }
+                        if ((sub_sensors == 0 ? show_baro : sub_sensors == 1) && !baro_pts.empty())
                             gui::sensor_plot("Height above the start", &baro_pts[0].t, &baro_pts[0].truth, &baro_pts[0].reading,
                                              (int)baro_pts.size(), (int)sizeof(BaroPt), sim_time, 20.0,
                                              -1.5, 1.5, "m", "really", "barometer",
                                              ImVec4(0.60f, 0.72f, 0.78f, 1), ImVec4(1.00f, 0.71f, 0.20f, 1), 170 * gui::fonts().scale);
-                        if (show_mag && !mag_pts.empty())
+                        if ((sub_sensors == 0 ? show_mag : sub_sensors == 2) && !mag_pts.empty())
                             gui::sensor_plot("Compass heading error", &mag_pts[0].t, &mag_pts[0].err_raw, &mag_pts[0].err_cal,
                                              (int)mag_pts.size(), (int)sizeof(MagPt), sim_time, 20.0,
                                              -12, 12, "deg", "raw", "calibrated",
                                              ImVec4(1.00f, 0.25f, 0.30f, 1), ImVec4(0.30f, 1.00f, 0.65f, 1), 170 * gui::fonts().scale);
+                        if (sub_sensors == 3) ImGui::TextWrapped("The inertial sensor has no graph yet. Its gyro and accelerometer traces come with the PID page. Its noise and bias numbers are on the right.");
                     }
                     ImGui::End();
                     if (gui::panel_begin("SENSOR TUNING", ImVec2(DS.x - 24, gui::top_margin()), ImVec2(1, 0), 460)) {
@@ -528,6 +675,7 @@ int main(int argc, char** argv) {
                         const char* groups[3] = {"BARO", "COMPASS", "IMU"};
                         const char* titles[3] = {"BAROMETER", "COMPASS", "INERTIAL SENSOR"};
                         for (int g = 0; g < 3; ++g) {
+                            if (sub_sensors > 0 && g != sub_sensors - 1) continue;            // a tab shows one sensor
                             gui::heading(titles[g]);
                             ImGui::Separator();
                             changed = gui::menu_group_rows(menu, groups[g]) || changed;
@@ -537,12 +685,40 @@ int main(int argc, char** argv) {
                         if (changed && live) restart();
                     }
                     ImGui::End();
+                } else if (page == 4) {                          // ---- WORLD: the town and the weather, the movable objects (the editor comes next)
+                    const char* const wtabs[3] = {"ENVIRONMENT", "OBJECTS", "EDITOR"};
+                    if (live) gui::sub_tabs(wtabs, 3, sub_world, DS.x);
+                    if (sub_world == 0 && gui::world_panel(wui, neon_scene, world_status, world_warn[0] != 0, true) && live) restart();      // the town on or off restarts the run
+                    if (sub_world == 1) gui::props_panel(props, pui, s.pos, props_path, true);
+                    if (sub_world == 2) {
+                        gui::world_editor_mouse(wed, world, live);
+                        gui::world_editor_panel(wed, world, world_path, wui.on, s.pos.x, s.pos.y);
+                    }
+                } else if (page == 5) {                          // ---- PID: the two loops, their gains, a step test
+                    const char* const ptabs[2] = {"TUNE", "HOW IT WORKS"};
+                    if (live) gui::sub_tabs(ptabs, 2, pid.tab, DS.x);
+                    if (pid.tab == 0) {
+                        Params live_p = flight->params();
+                        if (gui::pid_tune_panel(pid, live_p)) { flight->set_params(live_p);  fp.rate = live_p.rate;  fp.att = live_p.att; }
+                    } else {
+                        gui::pid_how_panel(pid, flight->params());
+                    }
+                    gui::pid_response_panel(pid, sim_time, ImGui::GetIO().DisplaySize.x);
+                } else if (page >= 6) {                          // ---- PID, KALMAN, HITL: planned pages
+                    gui::coming_page(page, DS.x);
                 } else {                                        // ---- HELP
                     gui::help_panel(DS.x);
                 }
             });
             gui::scan_sweep(pager, DS.x, DS.y);
         }
+        if (world_warn[0] && std::fmod(glfwGetTime(), 1.0) < 0.65) {          // the flashing warning, big, in the upper middle
+            const ImVec2 dsz = ImGui::GetIO().DisplaySize;  const float fs = 34.0f;
+            const ImVec2 tsz = ImGui::GetFont()->CalcTextSizeA(fs, 1e9f, 0.0f, world_warn);
+            ImGui::GetForegroundDrawList()->AddText(ImGui::GetFont(), fs, ImVec2(dsz.x * 0.5f - tsz.x * 0.5f, dsz.y * 0.20f), IM_COL32(255, 64, 77, 255), world_warn);
+        }
+        // (the World settings are on the WORLD page now)      // the town on or off restarts the run
+        if (!(pager.cur == 4 && sub_world == 1)) pui.drive = pui.turn = 0;      // the rover only drives while its buttons are on the screen
         gui::frame_end();
 
         if (const char* shot = std::getenv("VIEWER_SHOT")) {      // test helper: VIEWER_SHOT=file.ppm saves one picture and quits.

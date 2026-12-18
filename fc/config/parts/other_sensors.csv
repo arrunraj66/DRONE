@@ -1,0 +1,17 @@
+# other_sensors.csv: GNSS, rangefinders, optical flow, airspeed, thermal and cameras. Empty = unknown. mass_g is the module or board, not the bare chip, unless noted.
+# min_m / max_m = distance range for rangefinders and flow; airspeed uses max_m for the top speed in m/s. accuracy is plain text, with no commas.
+id,kind,maker,model,iface,vdd_min,vdd_max,current_ma,mass_g,min_m,max_m,rate_hz,fov_deg,accuracy,tag,source
+ublox_neo_m9n,gnss,u-blox,NEO-M9N,UART,,,,,,,25,,1.5 to 2.0 m CEP (sources differ),maker,content.u-blox.com NEO-M9N product summary
+ublox_max_m10s,gnss,u-blox,MAX-M10S,UART,,,,,,,10,,1.5 m CEP (2 m on the older sheet); 25 Hz with one GNSS and 10 Hz with 3 or more,table,content.u-blox.com MAX-M10S data sheet and MAX-M10 product summary
+ublox_max_f10s,gnss,u-blox,MAX-F10S,UART,,,,,,,10,,1.5 m CEP (1.0 with SBAS); L1 and L5 bands,table,content.u-blox.com MAX-F10S product summary
+ublox_zed_f9p,gnss,u-blox,ZED-F9P,UART,2.7,3.6,,1.8,,,20,,RTK 0.01 m + 1 ppm CEP (mass is the bare module),table,mouser.com ZED-F9P data sheet and datasheets.com listing
+benewake_tfmini_plus,rangefinder,Benewake,TFmini Plus,UART,,,,12,0.1,12,1000,3.6,+-5 cm,maker,claude/quad_fc_59_parts_research.md
+benewake_tf_luna,rangefinder,Benewake,TF-Luna,UART,,,70,5,0.2,8,250,,+-6 cm at 0.2-3 m and +-2 percent at 3-8 m; 0.35 W; mass is under 5 g,table,mouser.co.za/new/benewake/benwake-tf-luna-lidar-sensors
+st_vl53l1x,rangefinder,STMicroelectronics,VL53L1X,I2C,2.6,3.5,,,0.03,4,50,,,table,st.com/en/imaging-and-photonics-solutions/vl53l1x (chip 4.4x2.5x1.56 mm; indoor range)
+lightware_sf11c,rangefinder,LightWare,SF11/C,I2C or serial,,,,,0.2,100,,,,maker,claude/quad_fc_59_parts_research.md (mass about 30-35 g in two sources)
+garmin_lidarlite_v3,rangefinder,Garmin,LIDAR-Lite v3,I2C or PWM,,,,22,,40,,,,maker,claude/quad_fc_59_parts_research.md
+matek_3901_l0x,flow,Matek,3901-L0X,UART,,,,,0.08,2,,,PMW3901 flow plus VL53L0X ranger; mass 2 g or 4.54 g (sources differ),maker,claude/quad_fc_59_parts_research.md
+flir_lepton_35,thermal,Teledyne FLIR,Lepton 3.5,SPI+I2C,,,,,,,8.7,57,160x120 pixels; sensitivity below 50 mK; about 150 mW,maker,claude/quad_fc_59_parts_research.md
+melexis_mlx90640,thermal,Melexis,MLX90640,I2C,,,,,,,64,55,32x24 pixels; 55x35 or 110x75 degree versions; 0.5 to 64 Hz,maker,claude/quad_fc_59_parts_research.md
+siyi_a8_mini,camera,SIYI,A8 mini,,11,25.2,,95,,,,81,4K gimbal camera; about 5 W,maker,claude/quad_fc_59_parts_research.md
+ms4525do_airspeed,airspeed,TE Connectivity,MS4525DO,I2C,4.5,5.5,5,4,,100,,,+-0.25 percent of span; range 1 psi (6.89 kPa) and 14-bit; board mass about 3.5-4 g,table,holybro.com/products/digital-air-speed-sensor and mateksys.com/?p=7212

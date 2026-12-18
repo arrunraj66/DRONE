@@ -29,6 +29,7 @@ inline Fonts& fonts() { static Fonts f;  return f; }
 
 // Page transitions (pages.h) slide every panel sideways and fade it. The panels read these two numbers, so none of them knows about pages.
 inline float& slide_dx() { static float v = 0;  return v; }
+inline float& rail_w() { static float v = 0;  return v; }       // width of the side rail now; panels on the left start to its right
 struct WinAlpha { const char* name;  float a; };
 inline std::vector<WinAlpha>& win_alphas() { static std::vector<WinAlpha> v;  return v; }
 inline float alpha_of(const char* name) { for (const WinAlpha& w : win_alphas()) if (std::strcmp(w.name, name) == 0) return w.a;  return 1.0f; }
@@ -130,11 +131,11 @@ inline void frame_begin() {                      // call at the start of each fr
 // `pos` is a point of the screen and `pivot` says which point of the panel sits there (0,0 = top left, 1,0 = top right, 0.5,0 = top middle).
 inline bool panel_begin(const char* name, ImVec2 pos, ImVec2 pivot, float width, ImGuiWindowFlags extra = 0) {
     win_alphas().push_back({name, ImGui::GetStyle().Alpha});
-    ImGui::SetNextWindowPos(ImVec2(pos.x + slide_dx(), pos.y), ImGuiCond_Always, pivot);
+    ImGui::SetNextWindowPos(ImVec2(pos.x + slide_dx() + rail_w() * (1.0f - pivot.x), pos.y), ImGuiCond_Always, pivot);
     ImGui::SetNextWindowSize(ImVec2(width * fonts().scale, 0), ImGuiCond_Always);
     return ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | extra);
 }
-inline float top_margin() { return 78.0f * fonts().scale; }     // the navigation bar lives above this line
+inline float top_margin() { return 56.0f * fonts().scale; }     // the navigation bar lives above this line
 
 // the step-1 panel: only proves that the font and the window work
 inline void hello_panel() {

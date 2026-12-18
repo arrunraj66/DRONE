@@ -1,0 +1,28 @@
+# motor_tests.csv: real bench rows from the makers. One line = one measurement of ONE motor with ONE propeller.
+# thrust_g in grams-force (1 g = 0.00980665 N). Empty = not given. voltage_derived = volts worked out as power / current.
+motor_id,volts,prop,throttle_pct,thrust_g,current_a,rpm,power_w,note
+tmotor_air2216ii_920,16,T1045,30,210,1.44,4042,23,
+tmotor_air2216ii_920,16,T1045,50,447,3.60,5780,58,
+tmotor_air2216ii_920,16,T1045,75,906,9.20,8096,147,
+tmotor_air2216ii_920,16,T1045,100,1332,16.37,9857,260,
+tmotor_mn3508_700,11.1,12*4CF,50,280,2.3,3800,25.53,
+tmotor_mn3508_700,11.1,12*4CF,100,860,10.2,6400,113.22,
+tmotor_mn3508_700,11.1,13*4.4CF,100,1020,12,6200,133.20,
+tmotor_mn3508_700,14.8,11*3.7CF,50,380,3.1,5300,45.88,
+tmotor_mn3508_700,14.8,11*3.7CF,100,1110,12.7,8500,187.96,
+tmotor_mn3508_700,14.8,12*4CF,50,460,3.8,4700,56.24,
+tmotor_mn3508_700,14.8,12*4CF,75,1000,10,6900,148.00,
+tmotor_mn3508_700,14.8,12*4CF,100,1360,16.1,8100,238.28,
+tmotor_mn3508_580,14.8,12*4CF,50,360,2.2,4000,32.56,
+tmotor_mn3510_700,11.1,12*4CF,50,350,2.5,4000,27.75,
+tmotor_mn4014_400,22.2,15*5CF,100,2620,18.7,,415.14,voltage_derived (power / current)
+tmotor_mn4014_400,22.2,16*5.4CF,100,3020,22.5,,499.50,voltage_derived (power / current)
+tmotor_mn4014_400,22.2,17*5.8CF,100,3360,25.7,,570.54,voltage_derived (power / current)
+tmotor_u8lite_85,48,G28*9.2CF,40,1465,1.80,1584,86,
+tmotor_u8lite_85,48,G28*9.2CF,100,6352,16.50,3200,792,
+tmotor_u8lite_85,48,G29*9.5CF,40,1696,2.10,1547,101,
+tmotor_u8lite_85,48,G29*9.5CF,100,7130,19.10,3104,917,
+tmotor_u8litel_95,48,G29*9.5,40,1725,2.60,1579,124,
+tmotor_v2812_925,25.2,maker prop,40,586,5.1,8944,128,
+hw_x6plus_150,46,HW 24*8.0 fold,40,2416,4.6,2455,212.2,
+hw_x8_100,46,HW 30*11 fold,40,2539,4.5,1645,207.3,

@@ -1,0 +1,12 @@
+# payload_release.csv: generic release hardware for a carried load (parcel, rescue line, seeds, water sample). Empty = unknown, never guessed.
+# kind: servo_hook | latch | cord_release | electromagnet.   control: pwm (a servo output of our own board) | aux_light (needs another maker's drone) | unknown
+# rated_g = the load the seller or maker says it holds. mass_g = the release hardware itself. No commas inside a cell.
+id,kind,maker,model,control,volts_min,volts_max,rated_g,mass_g,tag,source
+printed_sg90_hook,servo_hook,community,SG90 printed hook (MakerWorld),pwm,,,,,shop,makerworld.com/models/2047227: a minimal drop mechanism for an SG90 micro servo; the page gives no rating or mass
+unmannedtech_fpvtfq,servo_hook,Unmanned Tech,Remote Control Servo Release Hook FPVTFQ,pwm,,,10000,,shop,unmannedtechshop.co.uk: aluminium hook with an MG995 servo and the shop says it can pull 10 kg; treat that claim with caution
+drone_amplified_dropper_mini,latch,Drone Amplified,DA Dropper Mini,pwm,3.5,8.4,9070,,maker,drone-amplified.odoo.com datasheet: over-centre latch; 20 lb (9.07 kg); PWM; hand quick-release; no mass listed
+zbotic_pin_release,servo_hook,Zbotic guide,DIY servo pin release,pwm,,,1500,,shop,zbotic.in build guide: a servo pin release holds up to 1.5 kg; it says to test with 1.2 x the load
+aliexpress_pull_thrower,servo_hook,generic,Pull thrower for FPV airdrops,pwm,,,15,,shop,aliexpress.com wiki page: keep the load under 15 g
+brdrc_v2_mavic3,cord_release,BRDRC,Payload Release System V2 (DJI Mavic 3),aux_light,,,500,50,shop,d1store.com.au: 500 g; 50 g; triggered by the Mavic's auxiliary light so not usable with our own board
+rayi_large_hook,servo_hook,RAYI,Large load release hook (50/200/500 kg versions),unknown,,,,,shop,alibaba listing: three versions are named and their data is not given; made for ships and towing not small drones
+electromagnet_generic,electromagnet,generic,Electromagnet release (type only),unknown,,,,,shop,alibaba overview: holds the load with a magnetic pad; no numbers on that page

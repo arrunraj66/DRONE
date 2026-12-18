@@ -1,0 +1,14 @@
+# imus.csv: gyro + accelerometer chips. Empty = unknown (never guessed). Noise is the datasheet density: gyro in mdps per root-Hz, accel in micro-g per root-Hz.
+# gyro_fs_dps / accel_fs_g = largest selectable full scale. size_mm is the chip, not a flight-controller board. axes: 6 = gyro+accel, 9 = plus compass.
+id,maker,model,axes,gyro_noise_mdps,accel_noise_ug,gyro_fs_dps,accel_fs_g,odr_hz,vdd_min,vdd_max,current_ma,size_mm,tag,source
+tdk_icm42688p,TDK InvenSense,ICM-42688-P,6,2.8,70,2000,16,,1.71,3.6,0.88,2.5x3x0.91,table,invensense.tdk.com/products/icm-42688-p (accel 65 on X/Y and 70 on Z; 0.88 mA is 6-axis low-noise mode)
+tdk_icm42686p,TDK InvenSense,ICM-42686-P,6,5.3,70,4000,32,32000,,,,,table,farnell.com/datasheets/3045877.pdf (ICM-42688-P family comparison table)
+tdk_icm42605,TDK InvenSense,ICM-42605,6,3.8,70,2000,16,8000,,,,,table,farnell.com/datasheets/3045877.pdf (ICM-42688-P family comparison table)
+tdk_icm40607,TDK InvenSense,ICM-40607,6,7,110,2000,16,8000,,,,,table,farnell.com/datasheets/3045877.pdf (ICM-42688-P family comparison table)
+tdk_icm40609d,TDK InvenSense,ICM-40609-D,6,,100,,32,32000,,,0.77,,maker,invensense.tdk.com/wp-content/uploads/2022/07/DS-000330-ICM-40609-D-v1.2.pdf (made for drones; gyro noise not read)
+tdk_icm20602,TDK InvenSense,ICM-20602,6,,100,,,,,,,,table,invensense.tdk.com/?p=6841 (accel noise only; column order read from a flyer table; check the datasheet)
+tdk_icm20948,TDK InvenSense,ICM-20948,9,,190,,,,1.71,,,,table,invensense.tdk.com/?p=6841 and ?p=6969 (accel noise from a flyer table; has an AK09916 compass inside)
+tdk_mpu9250,TDK InvenSense,MPU-9250,9,,300,,,,,,,,table,invensense.tdk.com/?p=6841 (accel noise only; older part)
+tdk_iim42652,TDK InvenSense,IIM-42652,6,3.8,70,2000,16,32000,,,,2.5x3x0.91,maker,invensense.tdk.com/wp-content/uploads/2025/11/smartindustrial_flyer.pdf (industrial -40 to 105 C; IIM-42653 goes to 4000 dps and 32 g)
+tdk_icm45686,TDK InvenSense,ICM-45686,6,,,,,,,,,,shop,invensense.tdk.com/wp-content/uploads/2024/12/tdk-invensense-flyers_smartmotion.pdf (named for drone flight control; numbers not read)
+bosch_bmi088,Bosch Sensortec,BMI088,6,14,175,2000,24,2000,2.4,3.6,5.15,3x4.5x0.95,maker,bosch-sensortec.com/products/motion-sensors/imus/bmi088 (accel noise 175 on the product page but 230 on the flyer at 24 g; other docs say 160-190)

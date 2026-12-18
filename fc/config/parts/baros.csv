@@ -1,0 +1,11 @@
+# baros.csv: barometer chips. Empty = unknown. p_* in hPa, rms_noise_pa = pressure noise at the lowest bandwidth, rel_acc_pa = relative accuracy in Pa.
+# Height from pressure near sea level: about 12 Pa per metre, so 3 Pa is about 0.25 m.
+id,maker,model,p_min_hpa,p_max_hpa,rms_noise_pa,rel_acc_pa,abs_acc_hpa,max_rate_hz,vdd_min,vdd_max,current_ua,size_mm,tag,source
+bosch_bmp390,Bosch Sensortec,BMP390,300,1250,0.02,3,0.5,200,,,3.2,2x2x0.75,table,bosch-sensortec.com/products/environmental-sensors/pressure-sensors/bmp390 (abs accuracy and 3.2 uA at 1 Hz from the BMP390L sheet)
+bosch_bmp388,Bosch Sensortec,BMP388,,,,8,0.4,,,,,,maker,learn.adafruit.com/adafruit-bmp388-bmp390-bmp3xx (relative 8 Pa); abs 0.4 hPa from claude/quad_fc_59_parts_research.md (one other doc says 0.03 hPa relative)
+bosch_bmp581,Bosch Sensortec,BMP581,,,0.08,6,0.3,,,,1.3,,maker,community.bosch-sensortec.com and microcontrollerslab.com buying guide (noise and relative accuracy from a Bosch forum post)
+st_lps22df,STMicroelectronics,LPS22DF,260,1260,0.34,,0.2,200,,,1.7,,table,st.com/resource/zh/datasheet/lps22df.pdf (abs 0.2 hPa only on 660-1260 hPa at 0-65 C; 0.45 hPa on the full range)
+st_lps22hb,STMicroelectronics,LPS22HB,260,1260,,,,,1.7,3.6,3,2x2x0.76,maker,digikey.com/en/articles/use-advanced-pressure-sensors-boost-accuracy-resolution-iot-designs
+st_ilps22qs,STMicroelectronics,ILPS22QS,260,1260,0.34,,0.5,,,,1.8,,table,st.com/resource/en/datasheet/ilps22qs.pdf (a second mode reads up to 4060 hPa; -40 to 105 C)
+te_ms5611,TE Connectivity,MS5611,,,,,,,,,,,shop,numbers are in config/parts/baro/ms5611.cfg already; the flight-controller classic
+infineon_dps310,Infineon,DPS310,,,,,,,,,,,shop,community.infineon.com DPS310 datasheet (numbers not read)

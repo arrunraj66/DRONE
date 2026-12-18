@@ -1,0 +1,23 @@
+# escs.csv: speed controllers. Empty = unknown. cont_a / peak_a in amps. rating-from-name = only the number in the model name, nothing else read.
+# model text must match the esc column of motors.csv exactly.
+id,maker,model,cont_a,peak_a,cells_min,cells_max,mass_g,bec,firmware,channels,tag,source
+hw_xrotor_10a,Hobbywing,XRotor 10A,10,15,2,3,,none,,1,maker,hobbywingdirect.com/collections/xrotor-esc
+hw_xrotor_20a,Hobbywing,XRotor 20A,20,30,3,4,,none,,1,maker,hobbywingdirect.com/collections/xrotor-esc
+hw_xrotor_40a,Hobbywing,XRotor 40A,40,60,2,6,,none,,1,maker,hobbywingdirect.com/collections/xrotor-esc
+hw_xrotor_pro_40a,Hobbywing,XRotor Pro 40A,40,60,3,6,50,none,,1,shop,hobbyking.com/en_us/hobbywing-xrotor-pro-40a-3d-muti-rotor-esc-opto.html
+hw_xrotor_micro_40a_bl32,Hobbywing,XRotor Micro 40A 4in1 BLHeli_32,40,60,3,6,12,none,BLHeli_32,4,maker,hobbywing.com/en/products/xrotor-micro-40a20x20-6s-4in1-esc116
+hw_xrotor_micro_40a_bls,Hobbywing,XRotor Micro 40A 4in1 BLHeli-S,40,50,2,5,,5V 1.5A,BLHeli_S,4,maker,hobbywing.com/en/products/xrotor-micro-40a-4in1-blheli-s-dshot600183
+hw_xrotor_micro_20a,Hobbywing,XRotor Micro 20A,20,30,2,4,6.8,none,BLHeli_S,1,maker,hobbywing.com/en/products/xrotor-micro-20a30a35a-blheli190
+hw_xrotor_micro_30a,Hobbywing,XRotor Micro 30A,30,40,2,4,6.8,none,BLHeli_S,1,maker,hobbywing.com/en/products/xrotor-micro-20a30a35a-blheli190
+hw_xrotor_micro_35a,Hobbywing,XRotor Micro 35A,35,50,3,6,9.5,none,BLHeli_S,1,maker,hobbywing.com/en/products/xrotor-micro-20a30a35a-blheli190
+hw_xrotor_pro_h40a_6s,Hobbywing,XRotor Pro H40A 6S,40,,4,6,,,,1,rating-from-name,hobbywing.com/en/products/hm40061
+hw_xrotor_pro_h60a_6s,Hobbywing,XRotor Pro H60A 6S,40,60,4,6,,none,,1,maker,hobbywing.com/en/products/xrotorh60a
+hw_xrotor_pro_h60a_14s,Hobbywing,XRotor Pro H60A 14S,25,60,6,14,,none,,1,maker,hobbywing.com/en/products/xrotorh60a
+hw_xrotor_pro_h130a_14s,Hobbywing,XRotor Pro H130A 14S,130,,,14,,,,1,rating-from-name,hobbywing.com/en/products/c6225
+hw_xrotor_120a_foc,Hobbywing,XRotor 120A FOC,120,,12,14,,,FOC,1,rating-from-name,hobbywing.com X9 Plus specification PDF
+hw_xrotor_fpv_g2_65a,Hobbywing,XRotor FPV G2 65A 4in1,65,,,,,,,4,rating-from-name,hobbywing.com/en/products/xrotor2812
+tm_air_20a_3_4s,T-Motor,AIR 20A 3-4S,20,,3,4,,,,1,rating-from-name,store.tmotor.com/goods.php?id=354
+tm_air_40a_2_6s,T-Motor,AIR 40A 2-6S,40,,2,6,,,,1,rating-from-name,store.tmotor.com/goods.php?id=348
+tm_alpha_60a_12s_v12,T-Motor,ALPHA 60A 12S V1.2,60,,,12,,,,1,rating-from-name,store.tmotor.com/product/u8-2-x-standard-integrated-propulsion.html
+tm_flame_60a_12s_v2,T-Motor,FLAME 60A 12S V2.0,60,,,12,,,,1,rating-from-name,store.tmotor.com/goods.php?id=1203
+holybro_blheli_s_20a,Holybro,BLHeli_S 20A,20,,,,,,BLHeli_S,1,rating-from-name,skyraccoon.com/aircraft/Holybro-Hobby_X500-v2_30125

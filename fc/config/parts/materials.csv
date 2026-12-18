@@ -1,0 +1,9 @@
+# materials.csv: what an arm tube can be made of. Empty = unknown. E in GPa (stiffness), strength_mpa = the limit used for the bending check, density in kg/m3.
+# tag: table = read from a maker page; memory = from general knowledge, NOT sourced yet, so the GUI must show a warning. density_tag says the same for density.
+id,name,density_kgm3,E_gpa,strength_mpa,density_tag,tag,source
+carbon_pultruded,Carbon rod (pultruded),1600,134,1900,memory,table,claude/quad_fc_59_parts_research.md (tensile modulus 134 GPa; compressive strength 1.90 GPa used for bending; density from memory)
+carbon_laminate,Carbon tube (laminate),1600,70,1035,memory,table,claude/quad_fc_59_parts_research.md (about 70 GPa and 1035 MPa; density from memory)
+aluminium,Aluminium tube,2700,68.9,450,memory,table,claude/quad_fc_59_parts_research.md (68.9 GPa; 450 MPa; density from memory)
+markforged_carbon,3D-printed carbon-filled nylon,,51,,none,table,claude/quad_fc_59_parts_research.md (flexural modulus 51 GPa; strength not found)
+pla,PLA plastic,1240,3.5,50,memory,memory,general knowledge; NOT sourced yet; printed parts are weaker across the layers
+petg,PETG plastic,1270,2.1,45,memory,memory,general knowledge; NOT sourced yet; printed parts are weaker across the layers

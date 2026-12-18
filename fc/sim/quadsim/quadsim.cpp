@@ -96,7 +96,38 @@ constexpr double G = 9.80665;
 constexpr double AIR_DENSITY = 1.225;        // kg/m^3 at sea level, 15 C
 // "Derivative": same fields as QuadState, but each one means "how fast this changes".
 QuadState deriv(const QuadParams& p, const QuadState& s, const std::array<double, 4>& u, Vec3* acc_world,
-                double* volts_out = nullptr, double* amps_out = nullptr, Vec3 wind = Vec3{0, 0, 0}) {
+                double* volts_out = nullptr, double* amps_out = nullptr, Vec3 wind = Vec3{0, 0, 0}, const Obstacles* obs = nullptr);
+double contact_forces(const Obstacles& o, const QuadParams& p, const QuadState& s, Vec3* force_world, Vec3* torque_body);
+// Solid things (piece 48). Nine points of the drone can touch them: the four propeller tips (a ball of 9 cm), the four feet, and the middle
+// (a ball of 11 cm). A point that has sunk into a solid is pushed out along the nearest face by a spring and a damper, just like the ground,
+// and rubbed sideways by the same friction. The force also twists the drone about its middle. Returns the deepest sink, m.
+double contact_forces(const Obstacles& o, const QuadParams& p, const QuadState& s, Vec3* force_world, Vec3* torque_body) {
+    const double k = p.ground_k > 0 ? p.ground_k : 2000.0, c = p.ground_c > 0 ? p.ground_c : 40.0, mu = p.ground_mu;
+    double worst = 0;
+    auto one = [&](Vec3 body, double r) {
+        const Vec3 pw = s.pos + rotate(s.q, body);
+        double depth = 0;  Vec3 n{0, 0, 0}, sv{0, 0, 0};
+        if (!o.probe(pw, r, &depth, &n, &sv)) return;
+        const Vec3 vp = s.vel + rotate(s.q, cross(s.omega, body)) - sv;  // how fast this point moves, world axes, seen from the solid (a moving roof carries it, a moving wall pushes it)
+        const double vn = dot(vp, n);                                    // negative: moving into the surface
+        const double push = k * depth + c * std::max(0.0, -vn);
+        Vec3 f = n * push;
+        const Vec3 vt = vp - n * vn;
+        const double side = norm(vt);
+        if (side > 1e-9 && mu > 0) f = f - vt * (mu * push * std::min(1.0, side / 0.05) / side);
+        *force_world = *force_world + f;
+        *torque_body = *torque_body + cross(body, rotate_inverse(s.q, f));
+        worst = std::max(worst, depth);
+    };
+    for (int i = 0; i < 4; ++i) {
+        one(Vec3{p.x[i], p.y[i], 0}, 0.09);
+        if (p.leg_drop_m > 0) one(Vec3{p.x[i], p.y[i], p.leg_drop_m}, 0.0);
+    }
+    one(Vec3{0, 0, 0}, 0.11);
+    return worst;
+}
+QuadState deriv(const QuadParams& p, const QuadState& s, const std::array<double, 4>& u, Vec3* acc_world,
+                double* volts_out, double* amps_out, Vec3 wind, const Obstacles* obs) {
     // How fast the drone moves THROUGH THE AIR. Drag, the propellers, everything aerodynamic uses this and
     // not the speed over the ground. Standing still in a 10 m/s wind feels exactly like flying at 10 m/s.
     const Vec3 v_air = s.vel - wind;
@@ -190,6 +221,7 @@ QuadState deriv(const QuadParams& p, const QuadState& s, const std::array<double
             torque = torque + cross(foot_body, rotate_inverse(s.q, f));   // the same force also twists the drone about its middle
         }
     }
+    if (obs && obs->any()) contact_forces(*obs, p, s, &force_world, &torque);       // buildings, pillars, trunks (piece 48)
     Vec3 a = (rotate(s.q, force_body) + force_world) * (1.0 / p.mass) + Vec3{0, 0, G};   // thrust + ground + gravity (down = +z)
     // Body drag: the air pushes against the motion, with a force that grows with the SQUARE of the speed (in world axes).
     if (p.drag_body_cda > 0) {
@@ -231,12 +263,12 @@ QuadState advance(QuadState s, const QuadState& d, double h) {
 
 void QuadSim::step(const std::array<double, 4>& u, double dt) {
     if (s.charge_ah < 0) s.charge_ah = p_.battery.capacity_ah;      // first step: the pack starts full
-    const Vec3 air = wind_now();          // the air is held still for the whole step: all four RK4 tries must agree
+    const Vec3 air = wind_now() + obstacles.wind_at(s.pos);   // the air is held still for the whole step: all four RK4 tries must agree (a wind zone adds to it)
     Vec3 a1, a2, a3, a4;
-    QuadState k1 = deriv(p_, s, u, &a1, nullptr, nullptr, air);
-    QuadState k2 = deriv(p_, advance(s, k1, dt/2), u, &a2, nullptr, nullptr, air);
-    QuadState k3 = deriv(p_, advance(s, k2, dt/2), u, &a3, nullptr, nullptr, air);
-    QuadState k4 = deriv(p_, advance(s, k3, dt),   u, &a4, nullptr, nullptr, air);
+    QuadState k1 = deriv(p_, s, u, &a1, nullptr, nullptr, air, &obstacles);
+    QuadState k2 = deriv(p_, advance(s, k1, dt/2), u, &a2, nullptr, nullptr, air, &obstacles);
+    QuadState k3 = deriv(p_, advance(s, k2, dt/2), u, &a3, nullptr, nullptr, air, &obstacles);
+    QuadState k4 = deriv(p_, advance(s, k3, dt),   u, &a4, nullptr, nullptr, air, &obstacles);
     // weighted average of the four slopes: (k1 + 2 k2 + 2 k3 + k4) / 6
     QuadState k;
     k.pos = (k1.pos + 2.0*k2.pos + 2.0*k3.pos + k4.pos) * (1.0/6);
@@ -253,7 +285,13 @@ void QuadSim::step(const std::array<double, 4>& u, double dt) {
     Vec3 a_end;
     volts_ = battery::resting_volts(p_.battery, std::max(0.0, s.charge_ah));   // with the motors off this is all there is
     amps_ = 0;
-    deriv(p_, s, u, &a_end, &volts_, &amps_, air);            // acceleration, volts and amps at the END of the step
+    deriv(p_, s, u, &a_end, &volts_, &amps_, air, &obstacles);            // acceleration, volts and amps at the END of the step
     gusts_.update(wind, dt);                                  // and the gusts move on one step
     accel_body_ = rotate_inverse(s.q, a_end - Vec3{0, 0, G});
+}
+
+double QuadSim::obstacle_depth() const {
+    if (!obstacles.any()) return 0;
+    Vec3 f{0, 0, 0}, t{0, 0, 0};
+    return contact_forces(obstacles, p_, s, &f, &t);
 }
