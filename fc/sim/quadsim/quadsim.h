@@ -57,6 +57,7 @@ public:
     Vec3 accel_body() const { return accel_body_; }            // what an accelerometer would read
     double volts() const { return volts_; }                    // what the battery reads right now, under load
     double amps() const { return amps_; }                      // what the four motors are drawing right now
+    void set_mass(double kg) { if (kg > 0) p_.mass = kg; }     // a load was let go (piece 61b). Only the mass changes: inertia and the thrust numbers stay
     QuadState s;
 private:
     QuadParams p_;

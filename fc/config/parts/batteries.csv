@@ -8,3 +8,10 @@ tattu_10000_4s_25c,Tattu,10000 mAh 4S 25C,LiPo,4,10000,3.7,25,940,148,shop,claud
 maxamps_4000_3s,MaxAmps,4000 mAh 3S LiPo,LiPo,3,4000,3.7,,,44.4,maker,claude/quad_fc_59_parts_research.md (internal resistance about 9 mohm)
 maxamps_4000_5s_liion,MaxAmps,4000 mAh 5S Li-ion,Li-ion,5,4000,3.6,,,72,maker,claude/quad_fc_59_parts_research.md (internal resistance about 15 mohm)
 maxamps_5000_4s_lifepo4,MaxAmps,5000 mAh 4S LiFePO4,LiFePO4,4,5000,3.2,,560,,maker,claude/quad_fc_59_parts_research.md
+tattu_plus_22000_6s_25c,Tattu,Plus 22000 mAh 6S 25C,LiPo,6,22000,3.7,25,2640,488.4,maker,gensace.de and grepow.com pages: 2640 g (+-10 g) and 488.4 Wh; getfpv.com lists 2650 g; an older pack weighed 2544 g; grepow's series table says 2063 g for this pack which looks like a typo
+tattu_plus_16000_6s_15c,Tattu,Plus 16000 mAh 6S 15C,LiPo,6,16000,3.7,15,2040,,maker,grepow.com series table: 2040 g (+-20 g); adorama.com lists 2.06 kg
+tattu_plus_12000_6s_15c,Tattu,Plus 12000 mAh 6S 15C,LiPo,6,12000,3.7,15,1640,,maker,gensace.de page: 1640 g; the grepow.com series table agrees
+tattu_plus_10000_6s_25c,Tattu,Plus 10000 mAh 6S 25C,LiPo,6,10000,3.7,25,1466,,maker,grepow.com series table: 1466 g (+-20 g)
+tattu_plus_10000_12s_15c_compact,Tattu,Plus 1.0 Compact 10000 mAh 12S 15C,LiPo,12,10000,3.7,15,2800,444,maker,grepow.com Tattu Plus 1.0 Compact table: 2800 g (+-100 g) and 444 Wh
+tattu_plus_16000_12s_15c_compact,Tattu,Plus 1.0 Compact 16000 mAh 12S 15C,LiPo,12,16000,3.7,15,4250,710.4,maker,rc-innovations.es and studiosport.fr pages: 4250 g; grepow.com table: 710.4 Wh
+tattu_plus_22000_12s_25c,Tattu,Plus 22000 mAh 12S 25C,LiPo,12,22000,3.7,25,5800,976.8,maker,genstattu.com page: 5800 g (+-20 g); grepow.com table: 976.8 Wh

@@ -89,6 +89,24 @@ int main() {
     c = payload::check(r, 500, 0.25, payload::balance(1.3, 0.5, 0.3, 0, 52.2));
     CHECK(has(c.warnings, "centre of gravity"), "a load 0.3 m off-centre is flagged");
 
+    // the stepping version lands where fall() says: 20 m, 10 m/s north, CdA 0.05, then again with a 5 m/s east wind
+    {   payload::Drop d;
+        d.step(0.0025, 0, 0);
+        CHECK(!d.active && d.n == 0, "a drop that was never started does not move");
+        d.start(100, 50, 20, 10, 0, 0, 0.5, 0.05);
+        int guard = 0;
+        while (!d.landed && guard++ < 100000) d.step(0.0025, 0, 0);
+        const payload::Fall g = payload::fall(20, 10, 0, 0, 0, 0, 0.5, 0.05);
+        CHECK(d.landed && near(d.n - 100, g.north_m, 0.005) && near(d.e, 50, 1e-9) && near(d.t, g.time_s, 0.005), "stepped fall lands where fall() says (same time, same place)");
+        const double n_done = d.n;  d.step(0.0025, 0, 0);
+        CHECK(d.n == n_done && d.h == 0, "once landed it stays put");
+        d.start(0, 0, 20, 10, 0, 0, 0.5, 0.05);
+        guard = 0;
+        while (!d.landed && guard++ < 100000) d.step(0.0025, 0, 5);
+        const payload::Fall gw = payload::fall(20, 10, 0, 0, 0, 5, 0.5, 0.05);
+        CHECK(d.landed && near(d.n, gw.north_m, 0.005) && near(d.e, gw.east_m, 0.005), "...and with a wind");
+    }
+
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

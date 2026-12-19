@@ -1,0 +1,19 @@
+# propellers.csv: multirotor propellers with the mass of ONE propeller. Empty = unknown, never guessed. No commas inside a cell.
+# tag: maker = the maker's own page; shop = a shop page. Where two pages disagree the other number is written in the source column.
+id,maker,model,diameter_in,pitch_in,blades,material,mass_g,tag,source
+tmotor_t5147,T-Motor,T5147,5.1,4.7,3,polycarbonate,4.4,shop,getfpv.com T-Motor T5147 page: 4.4 g
+hq_dp_5x43x3_v2s,HQProp,DP 5X4.3X3 V2S,5,4.3,3,polycarbonate,3.8,shop,getfpv.com HQProp page: 3.8 g; the older V1S page lists 3.79 g
+hq_3d_5x35x3,HQProp,3D 5X3.5X3,5,3.5,3,polycarbonate,4.77,shop,getfpv.com page (discontinued item): 4.77 g
+hq_dp_6x35x3,HQProp,DP 6X3.5X3,6,3.5,3,polycarbonate,6.4,shop,getfpv.com page: 6.4 g
+hq_dp_7x4x3,HQProp,DP 7X4X3,7,4,3,polycarbonate,9.27,shop,getfpv.com page: 9.27 g; pyrodrone.com lists 9.1 g
+hobbyking_t_8x45,Hobbyking,Multirotor T-Style 8x4.5,8,4.5,2,,4.5,shop,hobbyking.com page: 4.5 g each
+gemfan_cf_8x45,Gemfan,CFP-TM-8045 carbon,8,4.5,2,carbon,7,shop,buddyrc.com page: 7 g each
+apc_9x45mr,APC,9x4.5MR,9,4.5,2,,11.06,shop,readymaderc.com 4-pack page: about 11.06 g each
+apc_10x45mr,APC,10x4.5MR,10,4.5,2,composite nylon,15.02,shop,gravesrc.com page: 15.02 g; APC rpm limit 105000 / diameter in inches
+apc_11x45mr,APC,11x4.5MR,11,4.5,2,GFRC,17.01,shop,wheelspinmodels.co.uk and aerobertics.be pages: 17.01 g
+apc_11x45mr_st,APC,11x4.5MR self-tightening,11,4.5,2,GFRC,20.13,shop,wheelspinmodels.co.uk page: 20.13 g
+apc_11x47sf,APC,11x4.7 Slow Flyer,11,4.7,2,fiberglass-reinforced plastic,15.02,shop,motionrc.com page: 15.02 g (a slow-flyer prop; lighter than the MR of the same size)
+tmotor_p13x44,T-Motor,P13x4.4 carbon,13,4.4,2,carbon,14.2,shop,rcdrone.top listing: 14.2 g
+tmotor_p15x5,T-Motor,P15x5 carbon,15,5,2,carbon,21,maker,store.tmotor.com goods 381: 21 +- 1.5 g single blade; robotshop.com lists 26.5 g for a single propeller
+tmotor_c15x10,T-Motor,C15x10,15,10,3,glass fiber nylon,61.1,maker,uav-en.tmotor.com C15x10 page: 61.1 g
+tmotor_hep_l_15x55,T-Motor,HEP-L 15x5.5,15,5.5,2,carbon,15.5,maker,uav-en.tmotor.com HEP-L page: 15.5 g; made for MN4006 EVO KV380 on 6S; about 3 kg quad

@@ -177,6 +177,7 @@ int main(int argc, char** argv) {
         catch (const std::exception& e) { std::fprintf(stderr, "%s\nstarting with no props\n", e.what()); }
     }
 
+    payload::Rig prig;  payload::Drop pdrop;  double pcda = 0.02;      // package drop (piece 61b): the load on its hook, the load falling, its drag area
     auto restart = [&]() {                          // new world, new flight code, drone hovering 3 m up
         rs.sensors = imu_on > 0.5 ? imu_cfg : SensorParams{};
         hal = std::make_unique<HalSim>(qp, rs);
@@ -186,6 +187,7 @@ int main(int argc, char** argv) {
         hal->sim().set_motor_speed_to(fp.hover_throttle);  hal->sim().s.pos = {0, 0, -3.0};
         MotorCommand m;  for (auto& u : m.u) u = fp.hover_throttle;  hal->write_motors(m);
         flight = std::make_unique<Flight>(fp);
+        prig.reload();  pdrop = payload::Drop();                                  // the load is back on its hook
         sim_time = 0;  accumulator = 0;  yaw_target = 0;  on_ground = false;  frozen = false;  was_touching = false;
         baro_reader = BaroHeight();  baro_pts.clear();  baro_last_t = 0;
         {   MagMount cal = rs.mag_mount;  cal.offset = rs.mag.hard_iron_ut;                      // a perfect calibration
@@ -267,6 +269,22 @@ int main(int argc, char** argv) {
                     knobs.arm_m, knobs.mass_kg, knobs.max_rpm, knobs.max_thrust_n, tw, fp.hover_throttle, tw < 1 ? "   CANNOT LIFT OFF" : "");
     };
 
+    auto do_drop = [&]() {                          // let the load go (key F9 or the DROP NOW button)
+        if (prig.payload_kg <= 0) { std::printf("drop: no load fitted. Set a payload in the BUILD tab and press FLY THIS BUILD\n");  return; }
+        if (std::fabs(prig.bare_kg + prig.payload_kg - knobs.mass_kg) > 1e-6) { std::printf("drop: the weight was changed after FLY THIS BUILD. Press FLY THIS BUILD again\n");  return; }
+        if (!prig.held) { std::printf("drop: the load is already gone (Space restarts)\n");  return; }
+        const QuadState& q0 = hal->sim().s;
+        const Vec3 off = rotate(q0.q, Vec3{prig.off_forward_m, prig.off_right_m, 0.05}), at = q0.pos + off, wnd = hal->sim().wind_now();
+        const double h = -at.z;
+        if (h <= 0.05) { std::printf("drop: the drone is on the ground, nothing to let fall\n");  return; }
+        prig.release();  hal->sim().set_mass(prig.mass_kg());
+        pdrop.start(at.x, at.y, h, q0.vel.x, q0.vel.y, q0.vel.z, prig.payload_kg, pcda);
+        const payload::Fall f = payload::fall(h, q0.vel.x, q0.vel.y, q0.vel.z, wnd.x, wnd.y, prig.payload_kg, pcda);
+        pdrop.pred_ok = f.ok;  pdrop.pred_n = at.x + f.north_m;  pdrop.pred_e = at.y + f.east_m;
+        std::printf("drop: %.0f g let go at %.1f m, ground speed %.1f m/s. Predicted: %.1f s, lands at north %.1f east %.1f. The drone is now %.3f kg. The stick still holds the old hover throttle, so it climbs until you press X (like any aircraft with no altitude hold)\n",
+                    prig.payload_kg * 1000, h, std::hypot(q0.vel.x, q0.vel.y), f.time_s, pdrop.pred_n, pdrop.pred_e, prig.mass_kg());
+    };
+
     bool was_down[GLFW_KEY_LAST + 1] = {};
     auto pressed_once = [&](int key) {              // true only on the frame the key goes down
         bool now_down = !ImGui::GetIO().WantTextInput && glfwGetKey(win, key) == GLFW_PRESS;   // not while a number is being typed into a panel
@@ -284,6 +302,7 @@ int main(int argc, char** argv) {
         double dt = now - last;
         last = now;
         if (pressed_once(GLFW_KEY_SPACE)) restart();
+        if (pressed_once(GLFW_KEY_F9) || bui.drop_clicked) { bui.drop_clicked = false;  do_drop(); }
         if (pressed_once(GLFW_KEY_C)) follow = !follow;
         {   // the sensor menu
             bool menu_changed = false;
@@ -401,6 +420,12 @@ int main(int argc, char** argv) {
                 }
             }
             sim_time += LOOP;
+            if (pdrop.active && !pdrop.landed) {        // the load falls in the same air as the drone
+                const Vec3 w = hal->sim().wind_now();
+                pdrop.step(LOOP, w.x, w.y);
+                if (pdrop.landed) std::printf("drop: the load landed after %.1f s at north %.1f east %.1f (predicted north %.1f east %.1f, %.1f m apart)\n",
+                                              pdrop.t, pdrop.n, pdrop.e, pdrop.pred_n, pdrop.pred_e, std::hypot(pdrop.n - pdrop.pred_n, pdrop.e - pdrop.pred_e));
+            }
             accumulator -= LOOP;
             // The ground is part of the physics now (piece 31a): the feet hold the drone up, so the simulator
             // keeps running and you can take off again. A drone with no feet in its file still gets stopped
@@ -491,6 +516,19 @@ int main(int argc, char** argv) {
             if (neon_on) neon::beacon(s.pos, glfwGetTime());
         }
 
+        if (prig.payload_kg > 0) {                  // the load: a green cross on its hook, an orange one falling; a white cross on the ground where the maths says it lands
+            glDisable(GL_LIGHTING);  glDisable(GL_BLEND);  glDisable(GL_TEXTURE_2D);  glDisable(GL_DEPTH_TEST);  glLineWidth(3);      // on top of the model, so a load inside it can be seen
+            auto cross = [](Vec3 at, double half, float r, float g, float b) {
+                const GlPoint c = ned_to_gl(at);  const float h = (float)half;
+                glColor3f(r, g, b);  glBegin(GL_LINES);
+                glVertex3f(c.x - h, c.y, c.z);  glVertex3f(c.x + h, c.y, c.z);  glVertex3f(c.x, c.y - h, c.z);  glVertex3f(c.x, c.y + h, c.z);  glVertex3f(c.x, c.y, c.z - h);  glVertex3f(c.x, c.y, c.z + h);
+                glEnd();
+            };
+            if (prig.held) cross(s.pos + rotate(s.q, Vec3{prig.off_forward_m, prig.off_right_m, 0.08}), 0.10, 0.6f, 1.0f, 0.2f);
+            else if (pdrop.active) cross(Vec3{pdrop.n, pdrop.e, -pdrop.h}, 0.15, 1.0f, 0.55f, 0.1f);
+            if (pdrop.active && pdrop.pred_ok) cross(Vec3{pdrop.pred_n, pdrop.pred_e, -0.03}, 0.4, 1.0f, 1.0f, 1.0f);
+            glLineWidth(1);  glEnable(GL_DEPTH_TEST);
+        }
         if (pager.cur == 4 && sub_world == 2) gui::world_editor_overlay(wed, world, glfwGetTime());      // outlines, selection, mouse point
         wd::draw_props(props, pui.sel, neon_on || (int)look_model == dm::WIRE, glfwGetTime(), world);       // movable objects (piece 49)
         if (wui.on) wd::rain(world, neon_on || (int)look_model == dm::WIRE, glfwGetTime(), cam.x, cam.z);
@@ -623,7 +661,12 @@ int main(int argc, char** argv) {
                     }
                     if (sub_vehicle == 2) {                                  // tab BUILD: pick parts, see the totals, fly the result
                         VehicleKnobs fly_knobs;
-                        if (gui::build_panel(bui, knobs, &fly_knobs) && live) { knobs = fly_knobs;  apply_vehicle(nullptr, true);  restart(); }
+                        if (gui::build_panel(bui, knobs, &fly_knobs) && live) {
+                            knobs = fly_knobs;  apply_vehicle(nullptr, true);
+                            prig.payload_kg = bui.bf.in.payload_mass_g / 1000;  prig.bare_kg = knobs.mass_kg - prig.payload_kg;      // the drop works on this build
+                            prig.off_forward_m = bui.p_fwd;  prig.off_right_m = bui.p_right;  pcda = payload::cda(bui.p_cd, bui.p_area);
+                            restart();
+                        }
                     }
                     if (sub_vehicle == 3) {                                  // tab LOOK
                     if (gui::panel_begin("APPEARANCE", ImVec2(24, gui::top_margin()), ImVec2(0, 0), 440)) {

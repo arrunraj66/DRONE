@@ -86,6 +86,9 @@ inline BuildOut evaluate(const Library& lib, const BuildIn& in) {
     }
     const Esc* e = in.esc_model.empty() ? nullptr : lib.db.esc_by_model(in.esc_model);
     if (e) { for (auto& w : pair_warnings(*m, *e)) o.warnings.push_back("motor + ESC: " + w);  if (known(e->mass_g)) mass += e->mass_g * in.motors;  else o.missing.push_back("ESC mass (counted as 0)"); }
+    if (e && cells > 0 && known(e->cells_min) && known(e->cells_max) && (cells < e->cells_min || cells > e->cells_max)) o.warnings.push_back("battery cell count is outside the ESC's cell range");
+    if (const MotorTest* bt = lib.db.full_throttle_test(in.motor_id)) if (pack_v > 0 && known(bt->volts) && bt->volts > 0 && std::fabs(bt->volts - pack_v) > 0.15 * bt->volts)
+        o.warnings.push_back("the motor's full-throttle test was run at a different voltage than this pack: thrust and current are only a rough guide");
     o.mass_g = mass;
 
     double tn = max_thrust_n(lib.db, *m);

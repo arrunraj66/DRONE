@@ -94,6 +94,32 @@ struct Point { double north_m = 0, east_m = 0; };
 // Where the drone has to be (at the height and speed it was given) to let go so that the load lands on the target.
 inline Point release_point(double target_north, double target_east, const Fall& f) { return Point{target_north - f.north_m, target_east - f.east_m}; }
 
+// ---- a released load as a moving point ---------------------------------------------------------------------------------------
+// The simulator steps this every loop (same equations as fall()). h is the height above the ground, up positive.
+struct Drop {
+    bool active = false, landed = false, pred_ok = false;
+    double n = 0, e = 0, h = 0, vn = 0, ve = 0, vd = 0, t = 0, mass_kg = 0.5, cda_m2 = 0.05, rho = 1.225;
+    double pred_n = 0, pred_e = 0;                // where fall() said it would land
+    void start(double n0, double e0, double h0, double vn0, double ve0, double vd0, double mass, double cda_value) {
+        *this = Drop();
+        active = true;  n = n0;  e = e0;  h = h0;  vn = vn0;  ve = ve0;  vd = vd0;  mass_kg = mass;  cda_m2 = cda_value;
+    }
+    void step(double dt, double wind_north, double wind_east) {
+        if (!active || landed || dt <= 0 || mass_kg <= 0) return;
+        const int parts = std::max(1, (int)std::ceil(dt / 0.0005 - 1e-9));
+        const double d = dt / parts, k = 0.5 * rho * cda_m2 / mass_kg;
+        for (int i = 0; i < parts && !landed; ++i) {
+            const double rn = vn - wind_north, re = ve - wind_east, rd = vd, sp = std::sqrt(rn * rn + re * re + rd * rd);
+            vn -= k * sp * rn * d;   ve -= k * sp * re * d;   vd += (kG - k * sp * rd) * d;
+            const double dn = vn * d, de = ve * d, dh = -vd * d;
+            if (h + dh <= 0) {
+                const double part = h / -dh;
+                n += dn * part;  e += de * part;  t += d * part;  h = 0;  landed = true;
+            } else { n += dn;  e += de;  h += dh;  t += d; }
+        }
+    }
+};
+
 // ---- the release on the drone ------------------------------------------------------------------------------------------------
 // The simulator asks for mass() every step; release() can only happen once.
 struct Rig {

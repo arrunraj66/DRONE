@@ -21,3 +21,12 @@ tm_air_40a_2_6s,T-Motor,AIR 40A 2-6S,40,,2,6,,,,1,rating-from-name,store.tmotor.
 tm_alpha_60a_12s_v12,T-Motor,ALPHA 60A 12S V1.2,60,,,12,,,,1,rating-from-name,store.tmotor.com/product/u8-2-x-standard-integrated-propulsion.html
 tm_flame_60a_12s_v2,T-Motor,FLAME 60A 12S V2.0,60,,,12,,,,1,rating-from-name,store.tmotor.com/goods.php?id=1203
 holybro_blheli_s_20a,Holybro,BLHeli_S 20A,20,,,,,,BLHeli_S,1,rating-from-name,skyraccoon.com/aircraft/Holybro-Hobby_X500-v2_30125
+hw_xrotor_pro_h80a_14s_foc,Hobbywing,XRotor Pro H80A 14S FOC,40,100,6,14,87,none,,1,maker,hobbywing.com page: 40 A continuous with good heat dissipation and 100 A peak (3 s) although the name says 80A; hobbywingdirect.com: 87 g without wires
+hw_xrotor_pro_hv_80a,Hobbywing,XRotor Pro HV 80A,80,100,4,12,,none,,1,shop,amainhobbies.com page: 80 A continuous and 100 A peak (10 s); 4-12S; a 6 V fan port; no mass given
+hw_xrotor_pro_h120a_14s_foc,Hobbywing,XRotor Pro H120A 14S FOC V1,60,120,12,14,,,,1,maker,hobbywing.com page: 60 A continuous with good heat dissipation; 120 A peak (3 s); 12-14S
+hw_xrotor_pro_h200a_24s_bldc,Hobbywing,XRotor Pro H200A 24S BLDC,100,220,12,24,,,,1,maker,hobbywing.com page: 100 A continuous with good heat dissipation; 220 A peak (3 s); 12-24S
+tm_flame_100a_14s,T-Motor,FLAME 100A 14S,100,120,6,14,,none,,1,maker,store.tmotor.com goods 387: 100 A continuous and 120 A peak (10 s); IP55; 6-14S
+tm_flame_180a_12s_v2,T-Motor,FLAME 180A 12S V2.0,180,200,6,12,280,none,,1,shop,zbotic.in and robozar.com pages: 180 A continuous and 200 A peak (10 s); 280 g; 112x51x36 mm
+tm_flame_80a_12s_v2,T-Motor,FLAME 80A 12S V2.0,80,,6,12,,,,1,rating-from-name,store.tmotor.com FLAME 80A 12S V2.0 page: 6-12S; only the 80 in the name is used
+tm_v200a_14s,T-Motor,V200A 14S,100,200,6,14,243,,,1,maker,uav-en.tmotor.com ESC page: 6-14S; 100 A continuous; 200 A peak (3 s); 243 g without cable
+tm_v150a_14s,T-Motor,V150A 14S,70,160,6,14,206,,,1,maker,uav-en.tmotor.com ESC page: 6-14S; 70 A continuous; 160 A peak (3 s); 206 g without cable

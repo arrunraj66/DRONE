@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 #include "build_apply.h"
+#include "payload.h"
+#include "prop_catalogue.h"
 #include "drone_pages.h"
 
 namespace gui {
@@ -23,6 +25,11 @@ struct BuildUi {
     char a_maker[48] = "", a_model[48] = "", a_prop[32] = "", a_esc[48] = "";   // the "add a motor" form
     double a_kv = 0, a_mass = 0, a_claim = 0, a_rmohm = 0;
     int a_cmin = 0, a_cmax = 0;
+    parts::PropDb props;  std::string prop_id;                                   // the propeller catalogue (piece 62b); empty prop_id = your own mass number
+    payload::ReleaseDb rel;  std::string rel_id;                                 // the package drop (piece 61b)
+    double p_fwd = 0, p_right = 0, p_cd = 1.0, p_area = 0.02;                    // where the load hangs (m), drag coefficient, frontal area (m^2)
+    double d_height = 30, d_speed = 8, d_wn = 0, d_we = 0;                       // the drop helper: height, ground speed (flying north), wind blowing north / east (m/s)
+    bool drop_clicked = false;                                                   // the DROP NOW button; the viewer reads and clears it
 };
 
 inline std::string lower_text(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c);  return s; }
@@ -30,6 +37,8 @@ inline std::string lower_text(std::string s) { for (char& c : s) c = (char)std::
 inline void build_reload(BuildUi& u) {
     u.problem.clear();
     if (!u.lib.load(u.parts_dir) || !u.sens.load(u.parts_dir)) u.problem = u.lib.error.empty() ? u.sens.error : u.lib.error;
+    if (u.problem.empty() && !u.rel.load(u.parts_dir)) u.problem = u.rel.error;
+    if (u.problem.empty() && !u.props.load(u.parts_dir)) u.problem = u.props.error;
     u.saved.clear();
     std::error_code ec;
     for (auto& e : std::filesystem::directory_iterator(u.builds_dir, ec)) if (e.path().extension() == ".build") u.saved.push_back(e.path().filename().string());
@@ -41,6 +50,7 @@ inline void build_init(BuildUi& u, const std::string& config_dir) {
     u.parts_dir = config_dir + "parts";  u.builds_dir = config_dir + "builds";
     u.bf.in.motor_id = "tmotor_air2216ii_920";  u.bf.in.battery_id = "turnigy_5000_4s_25c";  u.bf.in.material_id = "carbon_laminate";
     u.bf.in.frame_mass_g = 512;  u.bf.in.prop_mass_g = 13;  u.bf.in.arm_length_m = 0.25;
+    u.rel_id = "drone_amplified_dropper_mini";
     build_reload(u);
 }
 
@@ -75,6 +85,9 @@ inline bool build_panel(BuildUi& u, const VehicleKnobs& now, VehicleKnobs* fly) 
     std::vector<std::string> extras_missing;
     parts::BuildIn calc = in;
     calc.sensors_mass_g = parts::extras_mass(u.sens.others, u.bf.extras, &extras_missing);
+    const int ri = u.rel.find(u.rel_id);
+    const payload::Release rel = ri >= 0 ? u.rel.at((size_t)ri) : payload::Release();
+    if (in.payload_mass_g > 0 && rel.mass_g > 0) calc.sensors_mass_g += rel.mass_g;      // the release hardware rides along
     u.out = parts::BuildOut();
     if (u.problem.empty()) { u.out = parts::evaluate(u.lib, calc);  for (auto& m : extras_missing) u.out.missing.push_back(m); }
 
@@ -149,9 +162,44 @@ inline bool build_panel(BuildUi& u, const VehicleKnobs& now, VehicleKnobs* fly) 
             ImGui::EndCombo();
         }
         num_box("Frame mass (plates, arms, screws, wires)", &in.frame_mass_g, 10, 0, 20000, "%.0f g");
-        num_box("One propeller", &in.prop_mass_g, 1, 0, 500, "%.0f g");
+        {   const int pri = u.props.find(u.prop_id);
+            const parts::Propeller pr = pri >= 0 ? u.props.at((size_t)pri) : parts::Propeller();
+            ImGui::TextDisabled("Propeller (size and mass only: thrust and power still come from the motor's test table)");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##prop", pri >= 0 ? (pr.maker + " " + pr.model).c_str() : "(my own mass number)")) {
+                if (ImGui::Selectable("(my own mass number)", pri < 0)) u.prop_id.clear();
+                for (size_t r = 0; r < u.props.size(); ++r) {
+                    const parts::Propeller x = u.props.at(r);
+                    if (ImGui::Selectable((x.maker + " " + x.model).c_str(), x.id == u.prop_id)) { u.prop_id = x.id;  if (x.mass_g > 0) in.prop_mass_g = x.mass_g; }
+                }
+                ImGui::EndCombo();
+            }
+            if (pri >= 0) {
+                ImGui::TextColored(C.cyan, "%.1f inch, pitch %.1f, %.0f blades, %s", pr.diameter_in, pr.pitch_in, pr.blades, pr.material.empty() ? "material not listed" : pr.material.c_str());
+                ImGui::TextDisabled("source: %s", pr.source.c_str());
+                if (pr.mass_g < 0) ImGui::TextColored(red, "its mass is not known: type one below");
+            }
+        }
+        num_box("One propeller (mass)", &in.prop_mass_g, 1, 0, 500, "%.1f g");
         num_box("Payload (a carried load)", &in.payload_mass_g, 10, 0, 20000, "%.0f g");
         ImGui::Spacing();
+        if (ImGui::CollapsingHeader("PAYLOAD RELEASE")) {
+            ImGui::TextWrapped("Set the load in grams above (Payload). Pick the release here; the load's place and drag decide the balance and where it lands.");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##rel", ri >= 0 ? (rel.maker + " " + rel.model).c_str() : "(choose a release)")) {
+                for (size_t r = 0; r < u.rel.size(); ++r) { const payload::Release x = u.rel.at(r);  if (ImGui::Selectable((x.maker + " " + x.model).c_str(), x.id == u.rel_id)) u.rel_id = x.id; }
+                ImGui::EndCombo();
+            }
+            if (ri >= 0) {
+                ImGui::TextColored(C.cyan, "holds %s   own mass %s   control %s", rel.rated_g >= 0 ? (std::to_string((int)rel.rated_g) + " g").c_str() : "unknown",
+                                   rel.mass_g >= 0 ? (std::to_string((int)rel.mass_g) + " g").c_str() : "unknown", rel.control.c_str());
+                ImGui::TextDisabled("source: %s", rel.source.c_str());
+            }
+            num_box("Load hangs this far forward of the centre (negative = behind)", &u.p_fwd, 0.01, -0.5, 0.5, "%.3f m");
+            num_box("...and this far to the right (negative = left)", &u.p_right, 0.01, -0.5, 0.5, "%.3f m");
+            num_box("Drag coefficient of the load (about 1 for a box, 0.47 a ball)", &u.p_cd, 0.05, 0.05, 3.0, "%.2f");
+            num_box("Frontal area of the load (what the air sees)", &u.p_area, 0.005, 0.0005, 5.0, "%.4f m2");
+        }
         if (ImGui::CollapsingHeader("SENSORS ON BOARD")) {
             for (size_t r = 0; r < u.sens.others.rows.size(); ++r) {
                 const std::string id = u.sens.others.rows[r][0];
@@ -233,6 +281,22 @@ inline bool build_panel(BuildUi& u, const VehicleKnobs& now, VehicleKnobs* fly) 
             if (o.arm_mass_g > 0) ImGui::TextColored(C.cyan, "4 arms weigh  %.0f g", o.arm_mass_g);
         }
         ImGui::PopFont();
+        {   // the propeller (piece 62b): how fast the tips move at full throttle, and which prop the motor's test numbers belong to
+            const int pri = u.props.find(u.prop_id);
+            const parts::Motor* bm = u.lib.db.motor(in.motor_id);
+            if (pri >= 0 && can) {
+                const parts::Propeller pr = u.props.at((size_t)pri);
+                ImGui::PushFont(fonts().mono, ImGui::GetStyle().FontSizeBase);
+                ImGui::TextColored(C.cyan, "tip speed     %.0f m/s at %.0f rpm", parts::tip_speed_mps(pr.diameter_in, k.max_rpm), k.max_rpm);
+                ImGui::PopFont();
+                for (auto& w : parts::prop_warnings(pr, k.max_rpm)) ImGui::TextColored(red, "- %s", w.c_str());
+            }
+            if (bm && !bm->prop.empty()) {
+                ImGui::PushTextWrapPos(0);
+                ImGui::TextDisabled("The motor's thrust and power numbers were measured with: %s%s", bm->prop.c_str(), pri >= 0 ? ". Your pick changes the mass and the tip speed only." : ".");
+                ImGui::PopTextWrapPos();
+            }
+        }
         if (!o.missing.empty()) {
             ImGui::Spacing();
             heading("NOT KNOWN YET");
@@ -244,6 +308,34 @@ inline bool build_panel(BuildUi& u, const VehicleKnobs& now, VehicleKnobs* fly) 
             heading("WARNINGS");
             ImGui::Separator();
             for (auto& w : o.warnings) ImGui::TextColored(red, "- %s", w.c_str());
+        }
+        if (in.payload_mass_g > 0 && o.ok && o.thrust_max_n > 0) {
+            ImGui::Spacing();
+            heading("PACKAGE DROP");
+            ImGui::Separator();
+            const double load_kg = in.payload_mass_g / 1000, bare_kg = o.mass_g / 1000 - load_kg;
+            const payload::Balance b = payload::balance(bare_kg, load_kg, u.p_fwd, u.p_right, o.thrust_max_n);
+            const payload::Check pc = payload::check(rel, in.payload_mass_g, in.arm_length_m, b);
+            ImGui::PushFont(fonts().mono, ImGui::GetStyle().FontSizeBase);
+            ImGui::TextColored(C.cyan, "hover with load  %.0f %%   after drop %.0f %%", b.hover_before, b.hover_after);
+            ImGui::TextColored(C.cyan, "centre moves     %.1f mm", b.cg_shift_m * 1000);
+            ImGui::TextColored(C.cyan, "moment lost      %.3f N m at release", b.jolt_nm);
+            ImGui::PopFont();
+            for (auto& m : pc.missing) ImGui::TextColored(C.amber, "- %s", m.c_str());
+            for (auto& w : pc.warnings) ImGui::TextColored(red, "- %s", w.c_str());
+            ImGui::TextDisabled("WHERE TO LET GO");
+            num_box("Height above the ground", &u.d_height, 5, 1, 500, "%.0f m");
+            num_box("Ground speed (flying north)", &u.d_speed, 1, 0, 40, "%.0f m/s");
+            num_box("Wind blowing towards north", &u.d_wn, 1, -20, 20, "%.0f m/s");
+            num_box("Wind blowing towards east", &u.d_we, 1, -20, 20, "%.0f m/s");
+            const payload::Fall f = payload::fall(u.d_height, u.d_speed, 0, 0, u.d_wn, u.d_we, load_kg, payload::cda(u.p_cd, u.p_area));
+            if (f.ok) {
+                ImGui::TextColored(C.green, "falls %.1f s, lands at %.1f m/s", f.time_s, f.impact_mps);
+                ImGui::TextColored(C.green, "let go %.1f m %s the target and %.1f m %s of it", std::fabs(f.north_m), f.north_m >= 0 ? "before" : "past",
+                                   std::fabs(f.east_m), f.east_m >= 0 ? "west" : "east");
+            }
+            if (ImGui::Button("DROP NOW (key F9)", ImVec2(-FLT_MIN, 0))) u.drop_clicked = true;
+            ImGui::PushTextWrapPos(0);  ImGui::TextDisabled("Press FLY THIS BUILD first; the drop only works on a run started by it.");  ImGui::PopTextWrapPos();
         }
         ImGui::Spacing();
         heading("SAVE AND LOAD");
