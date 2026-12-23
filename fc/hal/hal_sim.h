@@ -9,11 +9,13 @@
 #include "mag_model.h"
 #include "gps_model.h"
 #include "run_setup.h"
+#include "vibration.h"
 
 class HalSim : public Hal {
 public:
     // loop_hz = how often the flight code runs, physics_dt = simulator step (seconds)
     // sp = how imperfect the sensors are (default: perfect), seed = which random numbers to use
+    VibParams vib;                                   // out-of-balance motors (0 = none, as before)
     HalSim(const QuadParams& p, double loop_hz, double physics_dt,
            const SensorParams& sp = SensorParams{}, uint64_t seed = 1);
 
@@ -42,6 +44,8 @@ public:
     uint64_t period_us() const { return period_us_; }
 private:
     QuadSim      sim_;
+    QuadParams   frame_;              // mass, inertia and motor places, for the shaking
+    Vibration    shaker_;
     double       physics_dt_;
     int          steps_per_tick_;
     uint64_t     period_us_, t_us_ = 0;

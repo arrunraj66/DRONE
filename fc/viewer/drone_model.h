@@ -21,8 +21,8 @@ inline const Theme THEMES[] = {
     {"FOREST GREEN", {0.25f, 0.45f, 0.20f}, {0.20f, 0.30f, 0.18f}, {0.18f, 0.26f, 0.16f}, {0.95f, 0.80f, 0.10f}, {0.09f, 0.11f, 0.08f}, {0.95f, 0.80f, 0.10f}, {0.60f, 0.45f, 0.10f}},
 };
 inline constexpr int N_THEMES = 4;
-enum Model { WIRE = 0, CAMERA, RACER, DUCTED, HEAVY, X500, VISION, N_MODELS };      // X500 is the real mesh look, drawn by drone_draw.h
-inline const char* const MODEL_NAMES[] = {"WIREFRAME", "CAMERA DRONE", "RACER", "DUCTED WHOOP", "HEAVY LIFT", "PX4 X500 MESH", "PX4 VISION (NEON)"};
+enum Model { WIRE = 0, CAMERA, RACER, DUCTED, HEAVY, X500, VISION, CUBE_HD, N_MODELS };      // X500 is the real mesh look, drawn by drone_draw.h
+inline const char* const MODEL_NAMES[] = {"WIREFRAME", "CAMERA DRONE", "RACER", "DUCTED WHOOP", "HEAVY LIFT", "PX4 X500 MESH", "PX4 VISION (NEON)", "CUBE QUAD (HD)"};
 inline const char* const THEME_NAMES[] = {THEMES[0].name, THEMES[1].name, THEMES[2].name, THEMES[3].name};
 
 struct Ctx {                                           // where the drone is, and how big

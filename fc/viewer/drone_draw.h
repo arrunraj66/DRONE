@@ -3,6 +3,7 @@
 #pragma once
 #include "glb_model.h"          // first: it switches on the shader functions before the OpenGL headers are read
 #include "drone_model.h"
+#include "drone_hd.h"
 
 #ifndef ASSET_DIR
 #define ASSET_DIR "assets/models"
@@ -153,8 +154,26 @@ inline void draw_vision(const dm::Rig& G, Vec3 pos_ned, Quat q) {
     draw_mesh(G, pos_ned, q, V.body, V.ccw, V.cw, hub, Vision::SPACING, Vision::R, true);
 }
 
+// The detailed Cube quad (drone_hd.h). In the realistic view hd_scene.h lights it; here it uses the simple built-in light.
+inline hdm::Frame4 frame_of(const dm::Rig& G) {
+    hdm::Frame4 f;
+    for (int i = 0; i < 4; ++i) { f.mx[i] = (float)G.mx[i];  f.my[i] = (float)-G.my[i];  f.ccw[i] = G.spin[i] > 0;  f.angle[i] = (float)G.angle[i];  f.speed[i] = (float)std::fabs(G.w[i]); }
+    return f;
+}
+inline void draw_cube(const dm::Rig& G, Vec3 pos_ned, Quat q) {
+    const hdm::Frame4 f = frame_of(G);
+    GLdouble M[16];  model_matrix(pos_ned, q, 1.0, hdm::leg_depth(f), M);
+    const float sun[4] = {0.45f, 1.0f, 0.55f, 0.0f}, amb[4] = {0.45f, 0.45f, 0.5f, 1}, dif[4] = {0.9f, 0.88f, 0.82f, 1};
+    glEnable(GL_LIGHTING);  glEnable(GL_LIGHT0);  glEnable(GL_COLOR_MATERIAL);  glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);  glEnable(GL_NORMALIZE);
+    glLightfv(GL_LIGHT0, GL_POSITION, sun);  glLightfv(GL_LIGHT0, GL_AMBIENT, amb);  glLightfv(GL_LIGHT0, GL_DIFFUSE, dif);
+    glPushMatrix();  glMultMatrixd(M);  hdm::solid(f);
+    glDisable(GL_LIGHTING);  glDisable(GL_COLOR_MATERIAL);
+    hdm::props_blur(f);  glPopMatrix();
+}
+
 // The one call the viewers use.
 inline void draw_any(int model, int theme, const dm::Rig& G, Vec3 pos_ned, Quat q) {
+    if (model == dm::CUBE_HD) { draw_cube(G, pos_ned, q);  return; }
     if (model == dm::X500) {
         if (x500().load()) { draw_x500(G, pos_ned, q);  return; }
         static bool said = false;

@@ -157,6 +157,20 @@ void MavVehicle::service(Flight& flight, Hal& hal, const LinkExtras& x) {
             (uint16_t)std::lround(hdg * 100));
         out(m);
     }
+    if (now >= next_sens_) {                                         // raw sensor readings, 5 per second (the SETUP page shows them)
+        next_sens_ = now + 200000;
+        const ImuSample im = hal.read_imu();  const BaroSample bs = hal.read_baro();  const MagSample mg = hal.read_mag();  const GpsSample gp = hal.read_gps();
+        auto mg_of = [](double ms2) { return (int16_t)std::lround(ms2 / 9.80665 * 1000.0); };              // m/s^2 to milli-g
+        auto mr_of = [](double rad) { return (int16_t)std::lround(rad * 1000.0); };                         // rad/s to milli-rad/s
+        auto mt_of = [](double ut) { return (int16_t)std::lround(ut * 10.0); };                             // microtesla to milli-gauss
+        mavlink_msg_scaled_imu_pack_chan(sys, COMP, CHAN, &m, ms, mg_of(im.accel.x), mg_of(im.accel.y), mg_of(im.accel.z),
+                                         mr_of(im.gyro.x), mr_of(im.gyro.y), mr_of(im.gyro.z), mt_of(mg.field_ut.x), mt_of(mg.field_ut.y), mt_of(mg.field_ut.z), 0);
+        out(m);
+        if (bs.valid) { mavlink_msg_scaled_pressure_pack_chan(sys, COMP, CHAN, &m, ms, (float)(bs.pressure_pa / 100.0), 0.0f, 0, 0);  out(m); }
+        mavlink_msg_gps_raw_int_pack_chan(sys, COMP, CHAN, &m, (uint64_t)now, (uint8_t)(gp.valid ? gp.fix_type : 0), (int32_t)std::lround(gp.lat_deg * 1e7), (int32_t)std::lround(gp.lon_deg * 1e7),
+                                          (int32_t)std::lround(gp.alt_m * 1000), UINT16_MAX, UINT16_MAX, UINT16_MAX, UINT16_MAX, (uint8_t)gp.satellites, 0, 0, 0, 0, 0, 0);
+        out(m);
+    }
     if (flight.nav().ready() && now >= next_home_) {                  // where (0, 0) of the map is on earth
         next_home_ = now + HOME_US;
         const geo::Origin& o = flight.nav().origin();

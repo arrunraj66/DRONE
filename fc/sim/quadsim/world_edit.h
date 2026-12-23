@@ -101,11 +101,11 @@ inline bool world_delete(World& w, WHit t) {
 inline WHit world_pick(const World& w, double n, double e, double slack = 0.4) {
     for (int i = (int)w.solid.cyls.size() - 1; i >= 0; --i) {
         const Cyl& c = w.solid.cyls[(size_t)i];
-        if (std::hypot(n - c.n, e - c.e) <= c.r + slack) return {c.tree ? WKind::Tree : WKind::Pillar, i};
+        if (!c.hidden && std::hypot(n - c.n, e - c.e) <= c.r + slack) return {c.tree ? WKind::Tree : WKind::Pillar, i};
     }
     for (int i = (int)w.solid.boxes.size() - 1; i >= 0; --i) {
         const Box& b = w.solid.boxes[(size_t)i];
-        if (n >= b.n0 - slack && n <= b.n1 + slack && e >= b.e0 - slack && e <= b.e1 + slack) return {WKind::Building, i};
+        if (!b.hidden && n >= b.n0 - slack && n <= b.n1 + slack && e >= b.e0 - slack && e <= b.e1 + slack) return {WKind::Building, i};
     }
     for (int i = (int)w.pads.size() - 1; i >= 0; --i)
         if (std::hypot(n - w.pads[(size_t)i].n, e - w.pads[(size_t)i].e) <= w.pads[(size_t)i].r + slack) return {WKind::Pad, i};
@@ -125,8 +125,9 @@ inline std::string world_to_text(const World& w) {
     auto put = [&](const char* fmt, double a1 = 0, double a2 = 0, double a3 = 0, double a4 = 0, double a5 = 0, double a6 = 0, double a7 = 0) {
         std::snprintf(b, sizeof b, fmt, a1, a2, a3, a4, a5, a6, a7);  s += b;
     };
-    for (const Box& x : w.solid.boxes) put("building %.3f %.3f %.3f %.3f %.3f\n", x.n0, x.n1, x.e0, x.e1, x.h);
+    for (const Box& x : w.solid.boxes) if (!x.hidden) put("building %.3f %.3f %.3f %.3f %.3f\n", x.n0, x.n1, x.e0, x.e1, x.h);
     for (const Cyl& c : w.solid.cyls) {
+        if (c.hidden) continue;
         s += c.tree ? "tree " : "pillar ";
         put("%.3f %.3f %.3f %.3f\n", c.n, c.e, c.r, c.h);
     }

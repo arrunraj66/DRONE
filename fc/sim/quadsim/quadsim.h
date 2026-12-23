@@ -6,6 +6,8 @@
 #include "cfg.h"
 #include "obstacles.h"
 #include "quat.h"
+#include <algorithm>
+#include "ground.h"
 
 struct QuadParams {
     double mass, kT, kQ, w_max, tau;       // kg, N/(rad/s)^2, Nm/(rad/s)^2, rad/s, s
@@ -25,6 +27,8 @@ struct QuadParams {
     double ground_c      = 0;              // how much the ground soaks up a landing, N per (m/s) of downward speed
     double ground_mu     = 0;              // how much the feet grip, sideways force / downward force (rubber on grass is about 0.8)
     BatteryParams battery;                 // the pack (all zeros = no battery, nothing changes)
+    std::array<double, 4> health{1, 1, 1, 1};  // how much of its push each motor still gives (1 = healthy, 0 = dead)
+    const Ground* ground_shape = nullptr;      // hills (piece L6). Null = flat ground at height 0, as before
     static QuadParams from_cfg(const Cfg& c);          // old way: derived.cfg from the calculator
     static QuadParams from_vehicle_cfg(const Cfg& c);  // new way: config/vehicle.cfg, typed by hand
 };
@@ -57,6 +61,8 @@ public:
     Vec3 accel_body() const { return accel_body_; }            // what an accelerometer would read
     double volts() const { return volts_; }                    // what the battery reads right now, under load
     double amps() const { return amps_; }                      // what the four motors are drawing right now
+    void set_health(int motor, double h) { p_.health[(size_t)motor] = std::max(0.0, std::min(1.0, h)); }
+    void set_ground(const Ground* g) { p_.ground_shape = g; }
     void set_mass(double kg) { if (kg > 0) p_.mass = kg; }     // a load was let go (piece 61b). Only the mass changes: inertia and the thrust numbers stay
     QuadState s;
 private:

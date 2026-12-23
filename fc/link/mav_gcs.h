@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 #include "mission.h"
 #include "transport.h"
@@ -41,6 +42,15 @@ struct MissionLink {
 };
 struct AckEntry { int command = 0;  int result = -1;  long serial = 0; };    // serial counts up with every ack
 
+// what the link has seen of one kind of message (piece M6): the page "LINK" lists these
+struct MsgStat {
+    uint32_t id = 0;  uint8_t sysid = 0, compid = 0;
+    long count = 0;  double rate_hz = 0;                   // rate: measured over the last second or more
+    uint64_t last_us = 0;  int len = 0;  int seq = 0;      // when the newest one arrived (the ground station's clock), its payload size and sequence number
+    std::vector<uint8_t> payload;                          // the newest one's payload (MAVLink 2 may have cut trailing zeros)
+    long win_count = 0;  uint64_t win_us = 0;
+};
+
 class GcsLink {
 public:
     explicit GcsLink(Transport& wire) : wire_(wire) {}
@@ -56,6 +66,7 @@ public:
     void download_mission();                             // ask for the drone's list (arrives as mission().items)
     void clear_mission();
     void start_mission(int first = 0);
+    void request_sensor_streams();                       // ask the board to send IMU, pressure, GPS, vibration and radio messages (done by itself for a board that is not ours)
     void request_params();                               // ask for the whole list; they arrive one at a time
     void set_param(const std::string& name, float value);
     void save_params();
@@ -70,8 +81,14 @@ public:
     static const char* mode_name(uint32_t custom_mode);          // height part: "hold height", ...
     static const char* pos_name(uint32_t custom_mode);           // position part: "holding position", ...
     long bad_packets() const { return bad_; }
+    const std::vector<MsgStat>& msg_stats() const { return stats_; }      // one entry per (message id, sender), in order of first arrival
+    long messages_total() const { return msgs_total_; }
+    long lost_packets() const { return lost_; }                           // gaps in the sequence numbers: radio loss, or TWO senders sharing one number
+    double bytes_per_s() const { return bytes_rate_; }
+    void clear_stats() { stats_.clear();  seqs_.clear();  lost_ = 0;  msgs_total_ = 0;  bytes_total_ = 0;  bytes_rate_ = 0;  bytes_win_start_ = 0;  bytes_win_us_ = 0; }
 private:
     void command(int cmd, float p1 = 0, float p2 = 0, float p7 = 0);
+    void note_message(const void* mavlink_message, uint64_t now_us);
     void send_msg(const void* m);
     void send_up_count();  void send_up_item(int seq);  void send_download_request(int seq);
     Transport& wire_;
@@ -81,6 +98,9 @@ private:
     int params_expected_ = 0;
     std::deque<std::string> log_;
     long bad_ = 0;
+    bool streams_asked_ = false;
+    std::vector<MsgStat> stats_;  std::vector<std::pair<int, int>> seqs_;  long lost_ = 0, msgs_total_ = 0;
+    uint64_t bytes_total_ = 0, bytes_win_start_ = 0, bytes_win_us_ = 0;  double bytes_rate_ = 0;
     MissionLink ms_;
     bool hb_on_ = true;  uint64_t next_hb_ = 0;
     std::vector<Waypoint> up_;  int tx_next_ = 0, tries_ = 0, dl_count_ = 0;  uint64_t now_us_ = 0, last_tx_us_ = 0;

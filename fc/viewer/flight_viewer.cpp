@@ -23,10 +23,14 @@
 #include "hud.h"
 #include "neon.h"
 #include "geo.h"
+#include "hd_scene.h"
 #include "world_draw.h"
 #include "world_panel.h"
 #include "world_page.h"
 #include "pid_page.h"
+#include "code_page.h"
+#include "score_page.h"
+#include "kalman_page.h"
 #include "props_draw.h"
 #include "props_panel.h"
 #include "pages.h"
@@ -34,6 +38,8 @@
 #include "subtabs.h"
 #include "drone_pages.h"
 #include "build_page.h"
+#include "lab_page.h"
+#include "play.h"
 #ifdef HAVE_MAVLINK
 #include "mav_vehicle.h"
 #include "param_table.h"
@@ -74,6 +80,7 @@ int main(int argc, char** argv) {
     params_load(fp, FLIGHT_PARAMS_PATH);            // numbers saved from the ground station
 #endif
 
+    fp.idle_until_takeoff = true;  fp.takeoff_climb = 0.5;    // m/s, gentle
     const double R2D = 180.0 / 3.14159265358979;
     Cfg sim_cfg(SIM_CFG_PATH);
     RunSetup rs = RunSetup::from_cfgs(cfg, sim_cfg);
@@ -163,6 +170,13 @@ int main(int argc, char** argv) {
         try { world = World::load(wpath);  std::printf("world: %s (%zu buildings, %zu trees and pillars, %zu wind columns)\n", wpath.c_str(), world.solid.boxes.size(), world.solid.cyls.size(), world.solid.zones.size()); }
         catch (const std::exception& e) { std::fprintf(stderr, "%s\nusing the built-in demo town instead\n", e.what());  world = World::demo(); }
     }
+    // Real streets and buildings, if tools/fetch_osm.py has made scenery.txt next to world.cfg. Solid for the drone, never saved into world.cfg.
+    const Scenery scenery = Scenery::load(world_path.substr(0, world_path.size() - 9) + "scenery.txt");
+    if (!scenery.error.empty()) std::fprintf(stderr, "%s\n", scenery.error.c_str());
+    if (!scenery.empty()) {
+        const int boxes = add_solids(scenery, world);
+        std::printf("scenery: %zu buildings (%d solid boxes), %zu roads, %zu trees. Map data (c) OpenStreetMap contributors\n", scenery.houses.size(), boxes, scenery.roads.size(), scenery.trees.size());
+    }
     gui::WorldUi wui;  wui.time = (float)world.time_h;  wui.fog = (float)world.fog;  wui.rain = (float)world.rain;
     geo::Origin arena_origin;  arena_origin.lat_deg = sim_cfg.num("gps.origin_lat_deg");  arena_origin.lon_deg = sim_cfg.num("gps.origin_lon_deg");  arena_origin.alt_m = sim_cfg.num("gps.origin_alt_m");
     bool was_hit = false;
@@ -178,7 +192,10 @@ int main(int argc, char** argv) {
     }
 
     payload::Rig prig;  payload::Drop pdrop;  double pcda = 0.02;      // package drop (piece 61b): the load on its hook, the load falling, its drag area
-    auto restart = [&]() {                          // new world, new flight code, drone hovering 3 m up
+    usercode::Editor uced(REPO_DIR, std::string(REPO_DIR) + "/user");      // your typed loops (piece 64d)
+    uced.load_all();
+    bool z_wait = false;                            // Z was used to take off: let go before it counts as throttle
+    auto restart = [&]() {                          // new world, new flight code, drone waiting on the ground, motors off
         rs.sensors = imu_on > 0.5 ? imu_cfg : SensorParams{};
         hal = std::make_unique<HalSim>(qp, rs);
         hal->enable_gps(GpsParams::from_cfg(sim_cfg), gps_rate_from_cfg(cfg), rs.seed);     // a GPS receiver (finds its fix after a few seconds)
@@ -187,7 +204,12 @@ int main(int argc, char** argv) {
         hal->sim().set_motor_speed_to(fp.hover_throttle);  hal->sim().s.pos = {0, 0, -3.0};
         MotorCommand m;  for (auto& u : m.u) u = fp.hover_throttle;  hal->write_motors(m);
         flight = std::make_unique<Flight>(fp);
+        flight->set_user_hooks(uced.hooks<Flight::UserHooks>());       // typed code stays in after a restart
         prig.reload();  pdrop = payload::Drop();                                  // the load is back on its hook
+        if (qp.leg_drop_m > 0) {                    // on its feet, squashed by its own weight, motors still
+            hal->sim().set_motor_speed_to(0);  hal->sim().s.pos = {0, 0, -(qp.leg_drop_m - qp.mass * 9.80665 / (4 * qp.ground_k))};
+            hal->write_motors(MotorCommand{});  flight->disarm();
+        }                                           // (a drone with no feet still starts in the air)
         sim_time = 0;  accumulator = 0;  yaw_target = 0;  on_ground = false;  frozen = false;  was_touching = false;
         baro_reader = BaroHeight();  baro_pts.clear();  baro_last_t = 0;
         {   MagMount cal = rs.mag_mount;  cal.offset = rs.mag.hard_iron_ut;                      // a perfect calibration
@@ -215,12 +237,18 @@ int main(int argc, char** argv) {
     menu.add("IMU", "ACCEL BIAS",  "imu.accel_bias_sigma_ms2", "M/S2", &imu_cfg.accel_bias_sigma,  false, 0, 0.005, 0);
 
     // The look of the drone: V (or the LOOK lines of the menu) picks the model, P the colours. The models are only a picture.
-    double look_model = dm::VISION, look_theme = 0;       // the PX4 Vision look (falls back to the camera drone if its files are missing: run tools/get_assets.sh)
-    bool show_hud = true, neon_scene = true;                // F2 hides the head-up display, F3 switches between the neon scene and the daylight scene
+    double look_model = dm::CUBE_HD, look_theme = 0;       // the PX4 Vision look (falls back to the camera drone if its files are missing: run tools/get_assets.sh)
+    bool show_hud = true, neon_scene = false;                // F2 hides the head-up display, F3 switches between the neon scene and the daylight scene
     int hud_mode = 0;                                       // F2: 0 = auto (shows when you start flying), 1 = always, 2 = never
     bool hud_woken = false;                                 // auto mode: set when you fly, cleared by a restart
+    gui::LabUi labui;                                       // the LAB tab (piece L3)
+    gui::PlayUi play;                                       // gates, failures, hills, replay, sensors, scene list
+    play.load(world_path, arena_origin);
     int sub_vehicle = 0, sub_sensors = 0;                   // the tab that is open inside the VEHICLE and the SENSORS page
     int sub_world = 0;                                      // the tab that is open inside the WORLD page
+    gui::ScoreUi sui;                                       // the SCORE tab: last results
+    gui::CodeUi cui;                                        // the CODE tab: which loop, cursor
+    gui::KalUi kal;                                         // the KALMAN page: truth against the estimates
     gui::PidUi pid;                                         // the PID page: step test, graphs, tab
     if (std::getenv("VIEWER_DAY")) neon_scene = false;     // test helper: start in the daylight scene
     gui::Pager pager;                                       // the pages of the new interface (FLIGHT, VEHICLE, SENSORS, HELP)
@@ -376,24 +404,36 @@ int main(int argc, char** argv) {
         pitch_t = (held(GLFW_KEY_K) ? STICK : 0) - (held(GLFW_KEY_I) ? STICK : 0);       // I nose down (forward), K nose up (back)
         double yaw_rate = ((held(GLFW_KEY_O) ? 1 : 0) - (held(GLFW_KEY_U) ? 1 : 0)) * (30.0 / R2D);   // O turn right, U turn left
         gui::pid_step_command(pid, sim_time, roll_t, pitch_t);      // a PID step test takes over roll or pitch while it runs
+        const bool pad_moved = play.gamepad(roll_t, pitch_t, yaw_rate, STICK);
+        {   const bool up = held(GLFW_KEY_Z) || play.pad_throttle > 0.02;
+            if (up && !z_wait && !flight->armed()) { flight->arm();  z_wait = true; }                // first press: arm, motors idle
+            else if (up && !z_wait && flight->waiting()) { flight->takeoff_to(START_HEIGHT);  z_wait = true; }   // second press: take off
+            if (!up) z_wait = false; }
+        if (pad_moved && !z_wait) flight->fly_by_stick();
         // Z and X still work, but only while nobody has asked the drone to fly itself (piece 38).
-        if (held(GLFW_KEY_Z) || held(GLFW_KEY_X)) flight->fly_by_stick();
-        throttle = fp.hover_throttle + (held(GLFW_KEY_Z) ? 0.04 : 0) - (held(GLFW_KEY_X) ? 0.04 : 0);   // Z more, X less
+        if ((held(GLFW_KEY_Z) && !z_wait) || held(GLFW_KEY_X)) flight->fly_by_stick();
+        throttle = fp.hover_throttle + (held(GLFW_KEY_Z) ? 0.04 : 0) - (held(GLFW_KEY_X) ? 0.04 : 0) + play.pad_throttle;   // Z more, X less
         // Tilt compensation: a tilted drone points part of its thrust sideways, so it would sink. Push a little harder when
         // tilted. (Thrust grows with the square of the motor command, hence the square root.) Real height control comes later.
         // We use the tilt the drone really has (the estimate), not the tilt we asked for, so the two stay in step.
-        Euler tilt = to_euler(flight->estimator().attitude());
+        Euler tilt = to_euler(flight->attitude());
         throttle /= std::sqrt(std::max(0.5, std::cos(tilt.roll) * std::cos(tilt.pitch)));
 
         // Run the simulator and the flight code in lockstep for the real time that passed (hold M for slow motion).
         double speed = held(GLFW_KEY_M) ? 0.2 : 1.0;
         accumulator += std::min(dt, 0.05) * speed;
-        while (accumulator >= LOOP && !frozen) {
+        if (play.replaying) accumulator = 0;              // the flight waits while you watch
+        while (accumulator >= LOOP && !frozen && !play.replaying) {
             yaw_target += yaw_rate * LOOP;
             flight->set_attitude_target(throttle, roll_t, pitch_t, yaw_target);
+            hal->vib = labui.vib();
+            play.before_tick(hal->sim());
             hal->tick();                            // the world moves one flight tick and makes a new IMU sample
+            {   const ImuSample is = hal->read_imu();  labui.record(is.accel.x, is.accel.y, is.accel.z); }
             flight->step(*hal);                     // the flight code reads it and writes the motors
-            gui::pid_record(pid, sim_time + LOOP, roll_t, pitch_t, yaw_target, flight->estimator().attitude(), hal->sim().s.q, hal->sim().s.omega, flight->params().att);
+            play.after_tick(hal->sim().s, sim_time + LOOP);
+            gui::pid_record(pid, sim_time + LOOP, roll_t, pitch_t, yaw_target, flight->attitude(), hal->sim().s.q, hal->sim().s.omega, flight->params().att);
+            gui::kal_record(kal, sim_time + LOOP, hal->sim().s.q, *flight);
 #ifdef HAVE_MAVLINK
             mav.service(*flight, *hal, extras_from_sim(*hal, mav_home, qp));   // telemetry out, commands in
 #endif
@@ -431,7 +471,7 @@ int main(int argc, char** argv) {
             // keeps running and you can take off again. A drone with no feet in its file still gets stopped
             // at ground level, the way the viewer always did it.
             if (qp.leg_drop_m > 0) {
-                const double foot_height = -hal->sim().s.pos.z - qp.leg_drop_m;   // how far the feet are above the ground
+                const double foot_height = -hal->sim().s.pos.z - qp.leg_drop_m - play.height_at(hal->sim().s.pos.x, hal->sim().s.pos.y);   // how far the feet are above the ground
                 on_ground = foot_height < 0.005;
                 if (on_ground && !was_touching && hal->sim().s.vel.z > 0.3)
                     std::printf("touchdown at %.2f m/s\n", hal->sim().s.vel.z);
@@ -441,8 +481,9 @@ int main(int argc, char** argv) {
             }
         }
 
-        const QuadState& s = hal->sim().s;
-        Euler te = to_euler(s.q), ee = to_euler(flight->estimator().attitude());
+        const QuadState s = play.shown(hal->sim().s, dt);
+        play.sense(hal->sim().obstacles, s);
+        Euler te = to_euler(s.q), ee = to_euler(flight->attitude());
         char title[700];
         std::snprintf(title, sizeof title,
                       "flight code | t %.1f s | height %.1f m | TARGET r %.0f p %.0f y %.0f | TRUE r %.1f p %.1f y %.1f | ESTIMATED r %.1f p %.1f y %.1f | BARO noise %.2f Pa (%.2f m) wander %.2f delay %.3f s  [1/2 3/4 5/6 9 file 7 print 8 hide] | COMPASS noise %.2f uT metal %.1f uT [B/N T/Y G file H print E hide]%s%s",
@@ -481,7 +522,13 @@ int main(int argc, char** argv) {
         glRotatef(-cam.yaw,   0, 1, 0);
         glTranslatef(-cam.x, -cam.y, -cam.z);
 
-        if (neon_on) { neon::grid(cam.x, cam.z);  neon::origin_marks(glfwGetTime()); }
+        const bool hd_on = !neon_on && (int)look_model != dm::WIRE && hd::renderer().init();     // the realistic view (F3 switches to neon)
+        if (hd_on) {
+            const hd::View hv{cam.x, cam.y, cam.z, cam.yaw, cam.pitch, w, h};
+            play.before_scene();
+            hd::scene(hv, world, wui.on, scenery, rig, (int)look_model, (int)look_theme, s.pos, s.q, wui.time, wui.fog, (float)glfwGetTime());
+        }
+        else if (neon_on) { neon::grid(cam.x, cam.z);  neon::origin_marks(glfwGetTime()); }
         else {
             if (wui.on) wd::fog_on(world);
             if ((int)look_model != dm::WIRE) { if (wui.on) wd::day_ground(world);  else dm::draw_ground(); }     // a filled ground under the grid lines
@@ -491,7 +538,7 @@ int main(int argc, char** argv) {
         if (wui.on) {                                           // the town, and the arena (fence, home, mission route)
             world.time_h = wui.time;  world.fog = wui.fog;  world.rain = wui.rain;
             const bool style_neon = neon_on || (int)look_model == dm::WIRE;
-            wd::draw_world(world, style_neon, glfwGetTime());
+            if (!hd_on) wd::draw_world(world, style_neon, glfwGetTime());
             wd::fog_off();
             if (wui.arena) {
                 static std::vector<wd::Waypt> path;
@@ -512,7 +559,7 @@ int main(int argc, char** argv) {
                 rig.w[i] = s.motor_w[i];
                 rig.angle[i] += -rig.spin[i] * rig.w[i] * 0.03 * dt_draw;           // slowed down about 30 times, or it would only flicker; sign: + spin = counter-clockwise
             }
-            dd::draw_any((int)look_model, (int)look_theme, rig, s.pos, s.q);
+            if (!hd_on) dd::draw_any((int)look_model, (int)look_theme, rig, s.pos, s.q);
             if (neon_on) neon::beacon(s.pos, glfwGetTime());
         }
 
@@ -530,9 +577,11 @@ int main(int argc, char** argv) {
             glLineWidth(1);  glEnable(GL_DEPTH_TEST);
         }
         if (pager.cur == 4 && sub_world == 2) gui::world_editor_overlay(wed, world, glfwGetTime());      // outlines, selection, mouse point
+        play.draw3d();
         wd::draw_props(props, pui.sel, neon_on || (int)look_model == dm::WIRE, glfwGetTime(), world);       // movable objects (piece 49)
         if (wui.on) wd::rain(world, neon_on || (int)look_model == dm::WIRE, glfwGetTime(), cam.x, cam.z);
 
+        if (hd_on) play.inset(w, h, world, wui.on, scenery, rig, (int)look_model, (int)look_theme, s, wui.time, wui.fog, (float)glfwGetTime());
         if (false) {                                // piece 37: the hand-drawn panels are gone, see the Sensors window
             glDisable(GL_DEPTH_TEST);
             glMatrixMode(GL_PROJECTION);  glLoadIdentity();  glOrtho(0, w, 0, h, -1, 1);
@@ -646,8 +695,9 @@ int main(int argc, char** argv) {
                     }
                     gui::flight_panel(*flight, -s.pos.z, DS.x);
                 } else if (page == 1) {                         // ---- VEHICLE: the numbers of the drone, how it looks, the weather
-                    const char* const vtabs[5] = {"SELECT", "DESIGN", "BUILD", "LOOK", "NUMBERS"};
-                    if (live) gui::sub_tabs(vtabs, 5, sub_vehicle, DS.x);
+                    const char* const vtabs[6] = {"SELECT", "DESIGN", "BUILD", "LOOK", "NUMBERS", "LAB"};
+                    if (live) gui::sub_tabs(vtabs, 6, sub_vehicle, DS.x);
+                    if (sub_vehicle == 5) { gui::lab_panel(labui, bui);  gui::lab_look(labui, bui); }
                     if (sub_vehicle == 0) {                                  // tab SELECT: pick a drone
                         const int pick = gui::drone_select_panel(dui, knobs);
                         if (pick >= 0 && live) { knobs = dui.list[pick].k;  apply_vehicle(nullptr, true);  restart(); }
@@ -729,25 +779,34 @@ int main(int argc, char** argv) {
                     }
                     ImGui::End();
                 } else if (page == 4) {                          // ---- WORLD: the town and the weather, the movable objects (the editor comes next)
-                    const char* const wtabs[3] = {"ENVIRONMENT", "OBJECTS", "EDITOR"};
-                    if (live) gui::sub_tabs(wtabs, 3, sub_world, DS.x);
+                    const char* const wtabs[5] = {"ENVIRONMENT", "OBJECTS", "EDITOR", "PLAY", "EYES"};
+                    if (live) gui::sub_tabs(wtabs, 5, sub_world, DS.x);
+                    if (sub_world == 3) play.play_panel(qp);
+                    if (sub_world == 4) play.eyes_panel();
                     if (sub_world == 0 && gui::world_panel(wui, neon_scene, world_status, world_warn[0] != 0, true) && live) restart();      // the town on or off restarts the run
                     if (sub_world == 1) gui::props_panel(props, pui, s.pos, props_path, true);
                     if (sub_world == 2) {
                         gui::world_editor_mouse(wed, world, live);
                         gui::world_editor_panel(wed, world, world_path, wui.on, s.pos.x, s.pos.y);
+                        play.scene_panel(wed, world);
                     }
                 } else if (page == 5) {                          // ---- PID: the two loops, their gains, a step test
-                    const char* const ptabs[2] = {"TUNE", "HOW IT WORKS"};
-                    if (live) gui::sub_tabs(ptabs, 2, pid.tab, DS.x);
+                    const char* const ptabs[4] = {"TUNE", "HOW IT WORKS", "CODE", "SCORE"};
+                    if (live) gui::sub_tabs(ptabs, 4, pid.tab, DS.x);
                     if (pid.tab == 0) {
                         Params live_p = flight->params();
                         if (gui::pid_tune_panel(pid, live_p)) { flight->set_params(live_p);  fp.rate = live_p.rate;  fp.att = live_p.att; }
-                    } else {
+                    } else if (pid.tab == 1) {
                         gui::pid_how_panel(pid, flight->params());
+                    } else if (pid.tab == 2) {
+                        if (gui::code_panel(pid, cui, uced, *flight)) flight->set_user_hooks(uced.hooks<Flight::UserHooks>());   // typed code was built or switched
+                    } else if (gui::score_panel(sui, uced, qp, rs, imu_cfg, flight->params(), ImGui::GetIO().DisplaySize.x)) {
+                        flight->set_user_hooks(uced.hooks<Flight::UserHooks>());    // the tests used the typed loops' memory: start them fresh
                     }
-                    gui::pid_response_panel(pid, sim_time, ImGui::GetIO().DisplaySize.x);
-                } else if (page >= 6) {                          // ---- PID, KALMAN, HITL: planned pages
+                    if (pid.tab != 3) gui::pid_response_panel(pid, sim_time, ImGui::GetIO().DisplaySize.x, pid.tab == 2 ? 560.0f : 400.0f);
+                } else if (page == 6) {                          // ---- KALMAN: truth against the estimates
+                    gui::kalman_panel(kal, *flight, sim_time, ImGui::GetIO().DisplaySize.x);
+                } else if (page >= 7) {                          // ---- HITL: planned page
                     gui::coming_page(page, DS.x);
                 } else {                                        // ---- HELP
                     gui::help_panel(DS.x);

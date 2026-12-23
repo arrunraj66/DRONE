@@ -21,7 +21,7 @@ inline bool world_panel(WorldUi& u, bool& neon, const char* status, bool alert, 
     const bool toggled = ImGui::Checkbox("Town (restarts the run)", &u.on);
     ImGui::Checkbox("Arena: fence, home, mission", &u.arena);
     int style = neon ? 0 : 1;
-    ImGui::RadioButton("Neon", &style, 0);  ImGui::SameLine();  ImGui::RadioButton("Daylight", &style, 1);
+    ImGui::RadioButton("Neon", &style, 0);  ImGui::SameLine();  ImGui::RadioButton("Realistic", &style, 1);
     neon = style == 0;
     ImGui::SetNextItemWidth(-FLT_MIN);  ImGui::SliderFloat("##t", &u.time, 0.0f, 24.0f, "time of day  %.1f h");
     ImGui::SetNextItemWidth(-FLT_MIN);  ImGui::SliderFloat("##f", &u.fog, 0.0f, 1.0f, "fog  %.2f");

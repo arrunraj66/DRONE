@@ -81,8 +81,8 @@ int main(int argc, char** argv) {
         wire_owner = std::move(s);
         std::printf("sitl: serial port %s at %d baud, %d saved numbers loaded, %.0fx speed\n", serial_dev.c_str(), baud, loaded, speed);
     } else {
-        auto u = std::make_unique<UdpTransport>(listen_port, to_host, to_port);
-        if (!u->ok()) return 1;
+        auto u = std::make_unique<UdpTransport>(listen_port, to_host, to_port, true);
+        if (!u->ok()) { std::fprintf(stderr, "sitl: UDP port %d is already in use: another simulator (or the viewer) is running. Stop it first:  pkill sitl\n", listen_port);  return 1; }
         wire_owner = std::move(u);
         std::printf("sitl: listening on UDP %d, sending to %s:%d, %d saved numbers loaded, %.0fx speed\n",
                     listen_port, to_host.c_str(), to_port, loaded, speed);

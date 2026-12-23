@@ -23,14 +23,18 @@ void Flight::step(Hal& hal) {
         if (!yaw_synced_) { est_.rotate_world(Vec3{0, 0, err}, 0);  yaw_synced_ = true;  yaw_err_ = 0; }
         else { yaw_err_ = err;  if (dtm > 0 && dtm < 0.1) est_.rotate_world(Vec3{0, 0, p_.yaw_gain * err * dtm}, p_.nav.gyro_learn); }
     }
+    att_step(imu);                                    // typed attitude filter, if there is one (piece 64f)
     // GPS: position and speed, and a check of the tilt against them (the accelerometer alone cannot see a slow lean)
     nav_.correct(hal.read_gps());
-    const Vec3 tilt_fix = nav_.predict(imu, est_.attitude());
+    const Vec3 tilt_fix = nav_.predict(imu, attitude());
     est_.rotate_world(tilt_fix, p_.nav.gyro_learn);
-    hgt_.predict(imu, est_.attitude());               // how high are we and how fast are we going up
+    tilt_fix_ = tilt_fix;
+    hgt_.predict(imu, attitude());               // how high are we and how fast are we going up
     hgt_.correct(hal.read_baro());
     MotorCommand m;                                   // all zeros = motors stopped
-    if (imu.valid && armed_) {                                  // only spin the motors if the sensor is alive
+    if (imu.valid && armed_ && waiting_) {                // armed on the ground: just turn the motors slowly
+        m.u.fill(p_.motor_min);  have_last_ = false;
+    } else if (imu.valid && armed_) {                                  // only spin the motors if the sensor is alive
         double dt = 0;
         if (have_last_ && imu.t_us > last_us_) dt = (double)(imu.t_us - last_us_) * 1e-6;
         last_us_ = imu.t_us;  have_last_ = true;
@@ -92,7 +96,7 @@ void Flight::step(Hal& hal) {
             }
             throttle = height_.update(hgt_.height_m(), hgt_.climb_mps(), target_m_, dt, want_climb);
             if (est_.ready()) {
-                const Euler e = to_euler(est_.attitude());
+                const Euler e = to_euler(attitude());
                 throttle /= std::max(0.5, std::cos(e.roll) * std::cos(e.pitch));
             }
             throttle = std::min(throttle, 1.0);
@@ -109,7 +113,7 @@ void Flight::step(Hal& hal) {
             }
             double an, ae;
             pos_ctrl_.update(nav_.north_m(), nav_.east_m(), nav_.vel_n(), nav_.vel_e(), pos_n_, pos_e_, dt, an, ae);
-            const double yaw = to_euler(est_.attitude()).yaw;
+            const double yaw = to_euler(attitude()).yaw;
             const double fwd = an * std::cos(yaw) + ae * std::sin(yaw);       // the push, split into nose-forward and to-the-right
             const double rgt = -an * std::sin(yaw) + ae * std::cos(yaw);
             q_target_ = from_euler(std::atan(rgt / 9.80665), -std::atan(fwd / 9.80665), yaw_cmd_);    // nose DOWN = pitch minus = forward
@@ -123,17 +127,66 @@ void Flight::step(Hal& hal) {
 
         Vec3 want_rate = target_rate_;                // what turning rate do we want right now?
         if (attitude_mode_)                           // told an angle: the attitude loop decides
-            want_rate = est_.ready() ? att_.update(est_.attitude(), q_target_) : Vec3{};
+            want_rate = est_.ready() ? angle_step(attitude(), q_target_, dt) : Vec3{};
 
-        Vec3 d = rate_.update(want_rate, imu.gyro, dt);                          // roll, pitch, yaw pushes
+        Vec3 d = rate_step(want_rate, imu.gyro, dt);                          // roll, pitch, yaw pushes
         MixResult r = mix(p_.mixer, throttle, d.x, d.y, d.z, p_.motor_min);     // -> four motor commands
         m.u = r.u;
         limited_ = r.limited;
     } else {
-        rate_.reset();  landed_still_s_ = 0;                                // no sensor: forget the I part, motors stay stopped
+        rate_.reset();  user_reset();  landed_still_s_ = 0;                                // no sensor: forget the I part, motors stay stopped
         have_last_ = false;
     }
     hal.write_motors(m);
+}
+
+// ---- typed code (piece 64b) ----
+static bool user_numbers_ok(const double* v, double limit) {
+    for (int i = 0; i < 3; ++i) if (!(std::fabs(v[i]) <= limit)) return false;     // written so that NaN fails too
+    return true;
+}
+
+Vec3 Flight::angle_step(Quat q_est, Quat q_target, double dt) {
+    if (hooks_.angle_update && !user_fault_) {
+        const Vec3 e = attitude_error(q_est, q_target);
+        UserAngleIn in{{e.x, e.y, e.z}, dt};  UserAngleOut out{{0, 0, 0}};
+        hooks_.angle_update(&in, &out);
+        if (user_numbers_ok(out.rate, kUserMaxRate)) return Vec3{out.rate[0], out.rate[1], out.rate[2]};
+        user_fault_ = "angle loop: your code returned a number that is not finite or is above 50 rad/s; the built-in loops took over";
+        rate_.reset();
+    }
+    return att_.update(q_est, q_target);
+}
+
+Vec3 Flight::rate_step(Vec3 target, Vec3 gyro, double dt) {
+    if (hooks_.rate_update && !user_fault_) {
+        UserRateIn in{{target.x, target.y, target.z}, {gyro.x, gyro.y, gyro.z}, dt};  UserRateOut out{{0, 0, 0}};
+        hooks_.rate_update(&in, &out);
+        if (user_numbers_ok(out.push, kUserMaxPush)) return Vec3{out.push[0], out.push[1], out.push[2]};
+        user_fault_ = "rate loop: your code returned a number that is not finite or is above 2.0; the built-in loops took over";
+        rate_.reset();
+    }
+    return rate_.update(target, gyro, dt);
+}
+
+void Flight::att_step(const ImuSample& imu) {
+    att_ok_ = false;
+    if (!imu.valid || !hooks_.att_update || user_fault_ || !est_.ready()) return;
+    const double dt = (att_us_ && imu.t_us > att_us_) ? (double)(imu.t_us - att_us_) * 1e-6 : 0.0;     // 0 on the first call: the filter starts itself
+    att_us_ = imu.t_us;
+    const Euler e = to_euler(attitude());                    // the tilt for turning the compass reading into a heading: the latest we have
+    UserAttIn in{{imu.gyro.x, imu.gyro.y, imu.gyro.z}, {imu.accel.x, imu.accel.y, imu.accel.z}, 0.0, 0.0, {tilt_fix_.x, tilt_fix_.y, tilt_fix_.z}, dt};
+    if (mag_.ready()) { in.heading = mag_.heading_rad(e.roll, e.pitch);  in.heading_valid = 1.0; }
+    UserAttOut out{{1, 0, 0, 0}};
+    hooks_.att_update(&in, &out);
+    const double n2 = out.q[0] * out.q[0] + out.q[1] * out.q[1] + out.q[2] * out.q[2] + out.q[3] * out.q[3];
+    if (std::fabs(n2 - 1.0) <= kUserMaxQuatErr) {            // written so that NaN fails too
+        q_user_ = normalized(Quat{out.q[0], out.q[1], out.q[2], out.q[3]});
+        att_ok_ = true;
+        return;
+    }
+    user_fault_ = "attitude filter: your code returned a quaternion that is not finite or whose length is not close to 1; the built-in loops and estimator took over";
+    rate_.reset();
 }
 
 // ---- missions (piece 41) ----
@@ -189,7 +242,7 @@ Flight::ArmCheck Flight::check_arm() const {
     if (!imu_ok_ || !est_.ready()) return ArmCheck::NoImu;
     if (!hgt_.ready()) return ArmCheck::NoBaro;
     if (p_.arm_check < 0.5) return ArmCheck::Ok;                      // bench work: only the sensors above are required
-    const Euler e = to_euler(est_.attitude());
+    const Euler e = to_euler(attitude());
     if (std::fabs(e.roll) > 0.35 || std::fabs(e.pitch) > 0.35) return ArmCheck::NotLevel;
     if (gyro_mag_ > 0.3) return ArmCheck::Moving;
     if (!nav_.healthy()) return ArmCheck::NoGps;

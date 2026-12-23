@@ -12,6 +12,7 @@
 #include "nav_est.h"
 #include "pos_ctrl.h"
 #include "rate.h"
+#include "user_api.h"
 
 struct Params {
     double          hover_throttle = 0;     // motor command that holds the drone up (0..1)
@@ -36,6 +37,7 @@ struct Params {
     double          fence_alt = 50;         // m above the ground (0 = no limit)
     bool            start_armed = true;     // older code and the tests expect the motors live from the start.
                                             // A real flight controller sets this false and waits to be armed.
+    bool            idle_until_takeoff = false;   // true: after arm the motors only idle until take-off is asked
     double          takeoff_climb = 1.5;    // m/s, how briskly it leaves the ground
     double          land_climb    = 0.6;    // m/s, how gently it comes back down
 };
@@ -63,11 +65,12 @@ public:
     // whoever is flying still says which way to point.
     enum class Mode { Stick, Hold, TakingOff, Landing, Landed };
 
-    void arm()    { armed_ = true;  height_.reset(p_.hover_throttle); }
+    void arm()    { waiting_ = p_.idle_until_takeoff;  armed_ = true;  height_.reset(p_.hover_throttle);  user_reset(); }
     void disarm() { armed_ = false;  mode_ = Mode::Stick;  pos_mode_ = PosMode::Off;  auto_hold_ = false;  mission_running_ = false; }
     bool armed() const { return armed_; }
+    bool waiting() const { return armed_ && waiting_; }     // armed, still on the ground
 
-    void takeoff_to(double height_m) { arm();  target_m_ = height_m;  mode_ = Mode::TakingOff;  auto_hold_ = true;  mission_running_ = false; }   // and stay over the spot, as soon as the GPS is up
+    void takeoff_to(double height_m) { arm();  waiting_ = false;  target_m_ = height_m;  mode_ = Mode::TakingOff;  auto_hold_ = true;  mission_running_ = false; }   // and stay over the spot, as soon as the GPS is up
     void land()                      { mode_ = Mode::Landing;  landed_still_s_ = 0;  mission_running_ = false; }
     void hold_height(double height_m) { target_m_ = height_m;  mode_ = Mode::Hold;  mission_running_ = false; }
     void fly_by_stick()              { mode_ = Mode::Stick;  mission_running_ = false; }
@@ -139,6 +142,30 @@ public:
     double height_target() const { return target_m_; }
     const HeightEstimator& height_estimator() const { return hgt_; }
 
+    // ---- typed code (piece 64b) ----
+    // The PC side may hand over functions it compiled from code typed on the page. They are plain function pointers: this
+    // file never loads anything itself, so the same flight code still goes on the board. Each function is optional.
+    // If one returns a number that is not finite, or far beyond anything sensible, ALL typed code is switched off, the
+    // built-in loops take over from that step, and the reason is kept. Handing over other functions, or none at all, clears the fault.
+    struct UserHooks {
+        UserResetFn       rate_reset = nullptr, angle_reset = nullptr;
+        UserRateUpdateFn  rate_update = nullptr;
+        UserAngleUpdateFn angle_update = nullptr;
+        UserResetFn       att_reset = nullptr;                       // the attitude filter (piece 64f)
+        UserAttUpdateFn   att_update = nullptr;
+    };
+    void set_user_hooks(const UserHooks& h) { hooks_ = h;  user_fault_ = nullptr;  ++user_serial_;  user_reset(); }
+    const char* user_fault() const { return user_fault_; }              // nullptr = none; otherwise why typed code was switched off
+    long user_serial() const { return user_serial_; }                   // counts up each time set_user_hooks is called
+    bool user_rate_active() const { return hooks_.rate_update && !user_fault_; }
+    bool user_angle_active() const { return hooks_.angle_update && !user_fault_; }
+    bool user_att_active() const { return att_ok_; }                    // the attitude the whole flight code uses this step comes from typed code
+    // The attitude the flight code really uses: your filter's if one is on and working, else the built-in estimator's (which always runs, as the fallback).
+    Quat attitude() const { return att_ok_ ? q_user_ : est_.attitude(); }
+    static constexpr double kUserMaxQuatErr = 0.1;                      // a quaternion whose length is further than this from 1 is nonsense
+    static constexpr double kUserMaxRate = 50.0;                        // rad/s: a wanted turning rate above this is nonsense (the built-in limit is 3.5)
+    static constexpr double kUserMaxPush = 2.0;                         // a roll, pitch or yaw push above this is nonsense (the built-in ones stay under 0.3)
+
     void step(Hal& hal);                                   // run once per IMU sample
     const AttitudeEstimator& estimator() const { return est_; }
     bool motors_limited() const { return limited_; }       // true if the last push was too big and was cut back
@@ -163,6 +190,7 @@ private:
     PositionController pos_ctrl_;
     PosMode            pos_mode_ = PosMode::Off;
     bool               auto_hold_ = false, pos_was_active_ = false;
+    bool               waiting_ = false;
     double             pos_n_ = 0, pos_e_ = 0, roll_cmd_ = 0, pitch_cmd_ = 0, yaw_cmd_ = 0;
     void run_mission(double dt);
     bool imu_ok_ = false;
@@ -182,4 +210,12 @@ private:
     double             target_m_ = 0, landed_still_s_ = 0;
     uint64_t           last_us_ = 0;
     bool               have_last_ = false, limited_ = false;
+    UserHooks          hooks_;
+    const char*        user_fault_ = nullptr;
+    long               user_serial_ = 0;
+    Quat q_user_;  bool att_ok_ = false;  uint64_t att_us_ = 0;  Vec3 tilt_fix_;       // tilt_fix_: the GPS tilt fix of the step before, handed to the typed filter
+    void att_step(const ImuSample& imu);                     // the attitude filter: typed code if it is on, else nothing (the built-in estimator is used)
+    void user_reset() { att_us_ = 0;  att_ok_ = false;  if (user_fault_) return;  if (hooks_.rate_reset) hooks_.rate_reset();  if (hooks_.angle_reset) hooks_.angle_reset();  if (hooks_.att_reset) hooks_.att_reset(); }
+    Vec3 angle_step(Quat q_est, Quat q_target, double dt);   // the angle loop: typed code if it is on, else the built-in one
+    Vec3 rate_step(Vec3 target, Vec3 gyro, double dt);       // the rate loop: the same
 };

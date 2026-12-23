@@ -6,6 +6,7 @@ add_compile_options(-Wall -Wextra -Werror)
 enable_testing()
 
 include_directories(libs sim/quadsim hal vehicle/quad tests)
+include_directories(SYSTEM third_party/stb)           # piece M6b: stb_image (public domain); SYSTEM = its own warnings are not ours
 
 # ---- the pretend world (never linked into the flight code) ----
 add_library(quadsim sim/quadsim/quadsim.cpp)
@@ -46,6 +47,10 @@ quad_test(test_ground quadsim)
 quad_test(test_world quadsim)
 quad_test(test_props quadsim)
 quad_test(test_world_edit quadsim)
+quad_test(test_scenery quadsim)                 # piece L2: OpenStreetMap scenery
+quad_test(test_arm_lab)                          # piece L3: arm formulas
+quad_test(test_vibration hal_sim flight)        # piece L3b: motor shaking
+quad_test(test_play quadsim)                     # pieces L4 to L7
 quad_test(test_prop quadsim)
 quad_test(test_battery quadsim)
 quad_test(test_wind quadsim)
@@ -55,6 +60,11 @@ quad_test(test_height_est hal_sim flight)
 quad_test(test_takeoff hal_sim flight)
 quad_test(test_poshold hal_sim flight)
 quad_test(test_mission hal_sim flight)
+quad_test(test_plan)    # piece M3: waypoint plan logic of the ground station (header only)
+quad_test(test_plan_world)    # piece M6a: warnings from the simulated world (buildings, trees, no-fly circles)
+quad_test(test_tiles)    # piece M6b: map tile maths and the picture reader
+quad_test(test_terrain)    # piece M6c: ground height grid and the plan warnings from it
+quad_test(test_airspace)    # piece M6d: airports, their distance bands and the plan warnings
 quad_test(test_prearm hal_sim flight)
 quad_test(test_failsafe hal_sim flight)
 quad_test(test_noalloc hal_sim flight)
@@ -70,6 +80,12 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/mavlink/common/mavlink.h)
   target_include_directories(mavlink_link SYSTEM PUBLIC third_party/mavlink/common)   # not our code: its warnings stay quiet
   target_link_libraries(mavlink_link PUBLIC flight)
   quad_test(test_mavlink hal_sim flight mavlink_link)
+  quad_test(test_param_info flight mavlink_link)   # piece M5: parameter descriptions, search and .param files
+  quad_test(test_mav_inspect mavlink_link)         # piece M6: the message inspector
+quad_test(test_preflight)                        # piece M7: the before-you-fly checklist and the failsafe words
+quad_test(test_tlog)                             # piece M8: flight logs
+quad_test(test_sensor_view mavlink_link)          # piece M7b: live sensor readings
+quad_test(test_sensor_multi mavlink_link)         # piece M7c: three IMUs, agreement, graph traces
   quad_test(test_serial hal_sim flight mavlink_link)
   quad_test(test_tcp mavlink_link)
   add_executable(sitl tools/sitl.cpp)
@@ -99,6 +115,18 @@ quad_test(test_build_warn)
 target_compile_definitions(test_build_warn PRIVATE PARTS_DIR=\"${CMAKE_SOURCE_DIR}/config/parts\")
 quad_test(test_materials_more)
 target_compile_definitions(test_materials_more PRIVATE PARTS_DIR=\"${CMAKE_SOURCE_DIR}/config/parts\")
+quad_test(test_plugin flight ${CMAKE_DL_LIBS})                  # typed code: needs g++ on the PC while the test runs
+target_compile_definitions(test_plugin PRIVATE REPO_DIR=\"${CMAKE_SOURCE_DIR}\")
+quad_test(test_user_hooks hal_sim flight ${CMAKE_DL_LIBS})
+target_compile_definitions(test_user_hooks PRIVATE REPO_DIR=\"${CMAKE_SOURCE_DIR}\")
+quad_test(test_guard hal_sim flight ${CMAKE_DL_LIBS})
+target_compile_definitions(test_guard PRIVATE REPO_DIR=\"${CMAKE_SOURCE_DIR}\")
+quad_test(test_user_code hal_sim flight ${CMAKE_DL_LIBS})
+target_compile_definitions(test_user_code PRIVATE REPO_DIR=\"${CMAKE_SOURCE_DIR}\")
+quad_test(test_score hal_sim flight ${CMAKE_DL_LIBS})
+target_compile_definitions(test_score PRIVATE REPO_DIR=\"${CMAKE_SOURCE_DIR}\")
+quad_test(test_att_filter hal_sim flight ${CMAKE_DL_LIBS})
+target_compile_definitions(test_att_filter PRIVATE REPO_DIR=\"${CMAKE_SOURCE_DIR}\")
 quad_test(test_pid_step hal_sim flight)
 quad_test(test_lockstep         hal_sim flight)
 quad_test(test_sensors          hal_sim)
@@ -173,7 +201,8 @@ endif()
 if(GLFW_LIB AND OpenGL_FOUND AND EXISTS ${CMAKE_SOURCE_DIR}/viewer/flight_viewer.cpp)
   add_executable(flight_viewer viewer/flight_viewer.cpp)
   target_include_directories(flight_viewer PRIVATE viewer)
-  target_link_libraries(flight_viewer hal_sim flight ${GLFW_LIB} OpenGL::GL imgui_lib)
+  target_link_libraries(flight_viewer hal_sim flight ${GLFW_LIB} OpenGL::GL imgui_lib ${CMAKE_DL_LIBS})
+  target_compile_definitions(flight_viewer PRIVATE REPO_DIR=\"${CMAKE_SOURCE_DIR}\")
   target_compile_definitions(flight_viewer PRIVATE FONT_PATH=\"${CMAKE_SOURCE_DIR}/assets/fonts/Roboto-Medium.ttf\")
   target_compile_definitions(flight_viewer PRIVATE CFG_PATH=\"${CMAKE_SOURCE_DIR}/config/vehicle.cfg\"
                                                   SIM_CFG_PATH=\"${CMAKE_SOURCE_DIR}/config/sim_sensors.cfg\")

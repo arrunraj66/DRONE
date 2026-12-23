@@ -47,7 +47,7 @@ private:
     int sysid_;
     std::string params_path_;
     long sent_ = 0, received_ = 0, bad_ = 0;
-    uint64_t next_hb_ = 0, next_sys_ = 0, next_att_ = 0, next_pos_ = 0, next_home_ = 0, next_tgt_ = 0;
+    uint64_t next_hb_ = 0, next_sys_ = 0, next_att_ = 0, next_pos_ = 0, next_home_ = 0, next_tgt_ = 0, next_sens_ = 0;
     bool prev_gps_ok_ = false, had_gps_ = false;
     int  param_next_ = -1;                               // -1 = not sending the list; else the index to send next
     bool have_prev_ = false, prev_armed_ = false;

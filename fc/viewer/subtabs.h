@@ -6,7 +6,7 @@ namespace gui {
 
 // names: the tab names, cur: the selected one (a click changes it). Call it once per frame, from the page that owns the tabs, only when `live`.
 inline bool sub_tabs(const char* const* names, int n, int& cur, float W) {
-    const float s = fonts().scale, tw = 128 * s, total = tw * n, h = 36 * s, y = 5 * s;
+    const float s = fonts().scale, tw = (n > 5 ? 104 : 128) * s, total = tw * n, h = 36 * s, y = 5 * s;
     const float x0 = rail_w() + (W - rail_w() - total) * 0.5f;
     ImGui::SetNextWindowPos(ImVec2(x0, y));
     ImGui::SetNextWindowSize(ImVec2(total, h));

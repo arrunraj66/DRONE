@@ -41,17 +41,19 @@ inline void flight_panel(Flight& f, double truth_m, float screen_w) {
     }
     ImGui::Separator();
 
-    static float wanted = 5.0f;
+    static float wanted = 3.0f;
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::SliderFloat("##h", &wanted, 1.0f, 50.0f, "take off to %.0f m");
+    ImGui::BeginDisabled(!f.armed());
     if (ImGui::Button("Take off", ImVec2(88, 0))) f.takeoff_to(wanted);
+    ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Hold", ImVec2(60, 0))) f.hold_height(wanted);
     ImGui::SameLine();
     if (ImGui::Button("Land", ImVec2(60, 0))) f.land();
     ImGui::SameLine();
     if (ImGui::Button(f.armed() ? "Disarm" : "Arm", ImVec2(60, 0))) { if (f.armed()) f.disarm(); else f.arm(); }
-    ImGui::TextDisabled("Z and X still fly it by hand");
+    ImGui::TextDisabled(!f.armed() ? "1. press Arm (or Z)" : f.waiting() ? "2. press Take off (or Z again)" : "Z and X still fly it by hand");
     ImGui::End();
 }
 

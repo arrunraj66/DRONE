@@ -24,6 +24,18 @@ void GcsLink::send_msg(const void* mm) {
     wire_.send(buf, mavlink_msg_to_send_buffer(buf, (const mavlink_message_t*)mm));
 }
 
+void GcsLink::request_sensor_streams() {
+    const uint8_t tsys = (uint8_t)(st_.sysid ? st_.sysid : 1);
+    mavlink_message_t m;
+    static const int ids[] = {1, 24, 26, 27, 29, 33, 65, 74, 116, 129, 137, 143, 241};            // SYS_STATUS, GPS_RAW_INT, SCALED_IMU, RAW_IMU, SCALED_PRESSURE, GLOBAL_POSITION_INT, RC_CHANNELS, VFR_HUD, SCALED_IMU2, SCALED_IMU3, SCALED_PRESSURE2, SCALED_PRESSURE3, VIBRATION
+    for (int id : ids) {
+        mavlink_msg_command_long_pack_chan(MY_SYS, MY_COMP, CHAN, &m, tsys, MAV_COMP_ID_AUTOPILOT1, MAV_CMD_SET_MESSAGE_INTERVAL, 0, (float)id, 200000.f, 0, 0, 0, 0, 0);
+        send_msg(&m);
+    }
+    mavlink_msg_request_data_stream_pack_chan(MY_SYS, MY_COMP, CHAN, &m, tsys, MAV_COMP_ID_AUTOPILOT1, MAV_DATA_STREAM_ALL, 5, 1);     // older firmware
+    send_msg(&m);
+}
+
 void GcsLink::command(int cmd, float p1, float p2, float p7) {
     mavlink_message_t m;
     mavlink_msg_command_long_pack_chan(MY_SYS, MY_COMP, CHAN, &m, (uint8_t)(st_.sysid ? st_.sysid : 1), MAV_COMP_ID_AUTOPILOT1,
@@ -93,6 +105,23 @@ void GcsLink::set_param(const std::string& name, float value) {
     send_msg(&m);
 }
 
+void GcsLink::note_message(const void* mm, uint64_t now_us) {
+    const mavlink_message_t& m = *(const mavlink_message_t*)mm;
+    bytes_total_ += mavlink_msg_get_send_buffer_length(&m);  ++msgs_total_;
+    const int key = (m.sysid << 8) | m.compid;
+    bool known = false;
+    for (auto& s : seqs_) if (s.first == key) { lost_ += (uint8_t)(m.seq - s.second - 1);  s.second = m.seq;  known = true; }
+    if (!known) seqs_.push_back({key, (int)m.seq});
+    MsgStat* st = nullptr;
+    for (auto& s : stats_) if (s.id == m.msgid && s.sysid == m.sysid && s.compid == m.compid) st = &s;
+    if (!st) { stats_.push_back(MsgStat());  st = &stats_.back();  st->id = m.msgid;  st->sysid = m.sysid;  st->compid = m.compid;  st->win_us = now_us; }
+    ++st->count;  ++st->win_count;  st->last_us = now_us;  st->len = m.len;  st->seq = m.seq;
+    const uint8_t* pl = (const uint8_t*)_MAV_PAYLOAD(&m);  st->payload.assign(pl, pl + m.len);
+    if (now_us - st->win_us >= 1000000) { st->rate_hz = (double)st->win_count * 1e6 / (double)(now_us - st->win_us);  st->win_count = 0;  st->win_us = now_us; }
+    if (bytes_win_us_ == 0) { bytes_win_us_ = now_us;  bytes_win_start_ = bytes_total_; }
+    else if (now_us - bytes_win_us_ >= 1000000) { bytes_rate_ = (double)(bytes_total_ - bytes_win_start_) * 1e6 / (double)(now_us - bytes_win_us_);  bytes_win_us_ = now_us;  bytes_win_start_ = bytes_total_; }
+}
+
 void GcsLink::poll(uint64_t now_us) {
     now_us_ = now_us;
     if (hb_on_ && now_us >= next_hb_) {                  // the drone sends itself home when it stops hearing this
@@ -112,11 +141,14 @@ void GcsLink::poll(uint64_t now_us) {
             const uint8_t r = mavlink_parse_char(CHAN, rx[i], &m, &status);
             if (r == MAVLINK_FRAMING_BAD_CRC) { ++bad_;  continue; }
             if (r != MAVLINK_FRAMING_OK) continue;
+            note_message(&m, now_us);
             switch (m.msgid) {
             case MAVLINK_MSG_ID_HEARTBEAT: {
                 mavlink_heartbeat_t h;  mavlink_msg_heartbeat_decode(&m, &h);
                 if (h.type == MAV_TYPE_GCS) break;                         // another ground station on the same wire
+                if (!(st_.seen && now_us - st_.last_heartbeat_us < 3000000)) streams_asked_ = false;      // the link was down: ask again
                 st_.seen = true;  st_.last_heartbeat_us = now_us;  st_.sysid = m.sysid;
+                if (h.autopilot != MAV_AUTOPILOT_GENERIC && !streams_asked_) { streams_asked_ = true;  request_sensor_streams(); }       // a board that is not ours (ArduPilot) sends only what it is asked for
                 st_.armed = (h.base_mode & MAV_MODE_FLAG_SAFETY_ARMED) != 0;  st_.custom_mode = h.custom_mode;
                 ++st_.n_heartbeat;  break; }
             case MAVLINK_MSG_ID_ATTITUDE: {

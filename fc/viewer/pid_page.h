@@ -127,10 +127,10 @@ inline void pid_plot(const char* title, const PidUi& u, const float* want, const
 }
 
 // the picture: two graphs and the numbers of the last step
-inline void pid_response_panel(PidUi& u, double now, float screen_w) {
+inline void pid_response_panel(PidUi& u, double now, float screen_w, float left_w = 400) {
     const Colours& k = col();
     const float sc = fonts().scale;
-    const float width = std::max(420.0f, std::min(640.0f, (screen_w - rail_w()) / sc - 400.0f - 90.0f));
+    const float width = std::max(420.0f, std::min(640.0f, (screen_w - rail_w()) / sc - left_w - 90.0f));
     panel_begin("RESPONSE", ImVec2(screen_w - 24, top_margin()), ImVec2(1, 0), width);
     const int a = u.axis & 1;
     ImGui::TextColored(k.amber, "%s", a == 0 ? "ROLL" : "PITCH");

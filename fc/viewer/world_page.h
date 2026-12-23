@@ -112,8 +112,8 @@ inline void all(const World& w) {
     for (int pass = 0; pass < 2; ++pass) {                                         // pass 0: a faint fill, pass 1: the outline
         const bool fill = pass == 0;
         const float a = fill ? 0.22f : 0.95f;
-        for (size_t i = 0; i < w.solid.boxes.size(); ++i) { set(WKind::Building, a);  item(w, {WKind::Building, (int)i}, fill); }
-        for (size_t i = 0; i < w.solid.cyls.size(); ++i) { set(WKind::Pillar, a);  item(w, {w.solid.cyls[i].tree ? WKind::Tree : WKind::Pillar, (int)i}, fill); }
+        for (size_t i = 0; i < w.solid.boxes.size(); ++i) if (!w.solid.boxes[i].hidden) { set(WKind::Building, a);  item(w, {WKind::Building, (int)i}, fill); }
+        for (size_t i = 0; i < w.solid.cyls.size(); ++i) if (!w.solid.cyls[i].hidden) { set(WKind::Pillar, a);  item(w, {w.solid.cyls[i].tree ? WKind::Tree : WKind::Pillar, (int)i}, fill); }
         for (size_t i = 0; i < w.solid.zones.size(); ++i) { set(WKind::Wind, a);  item(w, {WKind::Wind, (int)i}, fill); }
         for (size_t i = 0; i < w.nofly.size(); ++i) { set(WKind::NoFly, a);  item(w, {WKind::NoFly, (int)i}, fill); }
         for (size_t i = 0; i < w.pads.size(); ++i) { set(WKind::Pad, a);  item(w, {WKind::Pad, (int)i}, fill); }
@@ -217,7 +217,8 @@ inline void world_editor_panel(WorldEditUi& u, World& w, const std::string& path
         ImGui::TextDisabled("nothing selected");
     }
     ImGui::Separator();
-    ImGui::TextDisabled("%zu buildings, %zu pillars and trees, %zu wind columns, %zu no-fly circles, %zu pads", w.solid.boxes.size(), w.solid.cyls.size(), w.solid.zones.size(),
+    ImGui::TextDisabled("%zu buildings, %zu pillars and trees, %zu wind columns, %zu no-fly circles, %zu pads", (size_t)std::count_if(w.solid.boxes.begin(), w.solid.boxes.end(), [](const Box& b) { return !b.hidden; }),
+                        (size_t)std::count_if(w.solid.cyls.begin(), w.solid.cyls.end(), [](const Cyl& c) { return !c.hidden; }), w.solid.zones.size(),
                         w.nofly.size(), w.pads.size());
     ImGui::PopTextWrapPos();
     if (ImGui::Button("Save world.cfg")) {
@@ -226,7 +227,9 @@ inline void world_editor_panel(WorldEditUi& u, World& w, const std::string& path
     }
     ImGui::SameLine();
     if (ImGui::Button("Reload from file")) {
-        try { w = World::load(path);  u.sel = WHit{};  u.unsaved = false;  u.message = "loaded " + path; }
+        try { World f = World::load(path);  for (const Box& b : w.solid.boxes) if (b.hidden) f.solid.boxes.push_back(b);
+            for (const Cyl& c : w.solid.cyls) if (c.hidden) f.solid.cyls.push_back(c);
+            w = f;  u.sel = WHit{};  u.unsaved = false;  u.message = "loaded " + path; }
         catch (const std::exception& ex) { u.message = ex.what(); }
     }
     if (u.unsaved) ImGui::TextColored(k.amber, "changes not saved yet (the simulator already uses them)");

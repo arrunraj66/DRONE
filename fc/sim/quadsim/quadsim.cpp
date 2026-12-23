@@ -151,7 +151,7 @@ QuadState deriv(const QuadParams& p, const QuadState& s, const std::array<double
     double ground_gain = 1;
     if (disc && p.ground_effect) {
         const double radius = std::sqrt(p.prop_area_m2 / 3.14159265358979);
-        const double z = std::max(0.15 * radius, -s.pos.z);      // height of the propellers above the ground
+        const double z = std::max(0.15 * radius, -s.pos.z - (p.ground_shape ? p.ground_shape->height(s.pos.x, s.pos.y) : 0.0));      // height of the propellers above the ground
         const double k = radius / (4 * z);
         ground_gain = std::min(1.4, 1.0 / std::max(0.05, 1.0 - k * k));
     }
@@ -170,10 +170,11 @@ QuadState deriv(const QuadParams& p, const QuadState& s, const std::array<double
             if (T < 0) T = 0;                                   // a propeller cannot pull the drone down
             T *= ground_gain;                                   // and more of it close to the ground (see below)
         }
+        T *= p.health[i];                                       // a damaged motor or propeller pushes less
         force_body.z -= T;
         torque.x += -p.y[i] * T;                                // right-side motor -> rolls left
         torque.y +=  p.x[i] * T;                                // front motor      -> nose up
-        torque.z +=  p.spin[i] * p.kQ * w2;                     // CCW prop -> body twists clockwise = nose right
+        torque.z +=  p.spin[i] * p.kQ * w2 * p.health[i];                     // CCW prop -> body twists clockwise = nose right
         total_thrust += T;
     }
     // The battery (piece 33). The four motors together need watts_per_newton watts for every newton they
@@ -207,7 +208,8 @@ QuadState deriv(const QuadParams& p, const QuadState& s, const std::array<double
         for (int i = 0; i < 4; ++i) {
             const Vec3 foot_body{p.x[i], p.y[i], p.leg_drop_m};       // from the middle to this foot, body axes (z down)
             const Vec3 arm_world = rotate(s.q, foot_body);
-            const double depth = s.pos.z + arm_world.z;               // NED: z grows DOWNWARDS, so above 0 means under the ground
+            const double floor_h = p.ground_shape ? p.ground_shape->height(s.pos.x + arm_world.x, s.pos.y + arm_world.y) : 0.0;
+            const double depth = s.pos.z + arm_world.z + floor_h;               // NED: z grows DOWNWARDS, so above 0 means under the ground
             if (depth <= 0) continue;                                 // this foot is still in the air
             const Vec3 v_foot = rotate(s.q, v_body + cross(s.omega, foot_body));   // how fast this foot moves, world axes
             const double push = p.ground_k * depth + p.ground_c * std::max(0.0, v_foot.z);   // newtons, straight up

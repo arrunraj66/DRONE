@@ -14,10 +14,11 @@
 class UdpTransport : public Transport {
 public:
     // listen_port: where we receive. peer_host:peer_port: where we send. Opens nothing that can block.
-    UdpTransport(int listen_port, const std::string& peer_host, int peer_port) {
+    // exclusive: no other program may listen on listen_port (the simulator asks for this, so a second one cannot start by mistake)
+    UdpTransport(int listen_port, const std::string& peer_host, int peer_port, bool exclusive = false) {
         fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
         if (fd_ < 0) { std::perror("udp socket");  return; }
-        int on = 1;  ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+        int on = 1;  if (!exclusive) ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
         ::fcntl(fd_, F_SETFL, ::fcntl(fd_, F_GETFL, 0) | O_NONBLOCK);
         sockaddr_in me{};  me.sin_family = AF_INET;  me.sin_addr.s_addr = htonl(INADDR_ANY);  me.sin_port = htons((uint16_t)listen_port);
         if (::bind(fd_, (sockaddr*)&me, sizeof me) < 0) { std::perror("udp bind");  ::close(fd_);  fd_ = -1;  return; }

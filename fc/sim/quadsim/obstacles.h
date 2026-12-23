@@ -11,10 +11,12 @@ struct Box {                                   // a building: a block standing o
     double n0, n1, e0, e1;                     // north range and east range, m
     double h;                                  // height of the roof above the ground, m
     Vec3 vel{0, 0, 0};                         // how fast the block itself moves (a rover, a moving wall), world NED m/s; 0 = standing still
+    bool hidden = false;                       // solid, but drawn and saved by someone else (the OpenStreetMap scenery)
 };
 struct Cyl {                                   // a pillar or a tree trunk standing on the ground
     double n, e, r, h;                         // centre north/east, radius, height, m
     bool tree = false;                         // only for the pictures: true draws a crown on top
+    bool hidden = false;                       // solid, but drawn and saved by someone else (the OpenStreetMap scenery)
     Vec3 vel{0, 0, 0};                         // how fast it moves, world NED m/s; 0 = standing still
 };
 struct WindZone {                              // a column of moving air: pushes the air velocity by `vel` inside the column
