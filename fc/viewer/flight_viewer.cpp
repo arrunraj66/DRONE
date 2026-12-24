@@ -40,6 +40,8 @@
 #include "build_page.h"
 #include "lab_page.h"
 #include "play.h"
+#include "hitl_page.h"
+#include "sim_bar.h"
 #ifdef HAVE_MAVLINK
 #include "mav_vehicle.h"
 #include "param_table.h"
@@ -194,6 +196,8 @@ int main(int argc, char** argv) {
     payload::Rig prig;  payload::Drop pdrop;  double pcda = 0.02;      // package drop (piece 61b): the load on its hook, the load falling, its drag area
     usercode::Editor uced(REPO_DIR, std::string(REPO_DIR) + "/user");      // your typed loops (piece 64d)
     uced.load_all();
+    gui::HitlUi hitlui;                              // the board in the loop
+    gui::SimBar simbar;                              // pause, step, speed, reset
     bool z_wait = false;                            // Z was used to take off: let go before it counts as throttle
     auto restart = [&]() {                          // new world, new flight code, drone waiting on the ground, motors off
         rs.sensors = imu_on > 0.5 ? imu_cfg : SensorParams{};
@@ -420,8 +424,7 @@ int main(int argc, char** argv) {
         throttle /= std::sqrt(std::max(0.5, std::cos(tilt.roll) * std::cos(tilt.pitch)));
 
         // Run the simulator and the flight code in lockstep for the real time that passed (hold M for slow motion).
-        double speed = held(GLFW_KEY_M) ? 0.2 : 1.0;
-        accumulator += std::min(dt, 0.05) * speed;
+        accumulator += simbar.clock.take(dt, held(GLFW_KEY_M));
         if (play.replaying) accumulator = 0;              // the flight waits while you watch
         while (accumulator >= LOOP && !frozen && !play.replaying) {
             yaw_target += yaw_rate * LOOP;
@@ -431,6 +434,7 @@ int main(int argc, char** argv) {
             hal->tick();                            // the world moves one flight tick and makes a new IMU sample
             {   const ImuSample is = hal->read_imu();  labui.record(is.accel.x, is.accel.y, is.accel.z); }
             flight->step(*hal);                     // the flight code reads it and writes the motors
+            hitlui.tick(*hal, *flight, throttle, roll_t, pitch_t, yaw_target);   // HITL: the board's motors instead
             play.after_tick(hal->sim().s, sim_time + LOOP);
             gui::pid_record(pid, sim_time + LOOP, roll_t, pitch_t, yaw_target, flight->attitude(), hal->sim().s.q, hal->sim().s.omega, flight->params().att);
             gui::kal_record(kal, sim_time + LOOP, hal->sim().s.q, *flight);
@@ -491,7 +495,7 @@ int main(int argc, char** argv) {
                       te.roll * R2D, te.pitch * R2D, te.yaw * R2D, ee.roll * R2D, ee.pitch * R2D, ee.yaw * R2D,
                       rs.baro.noise_pa, rs.baro.noise_pa / baro_slope, rs.baro.drift_pa_per_sqrt_s, rs.baro.delay_s,
                       rs.mag.noise_ut, metal_strength(),
-                      speed < 1 ? " [SLOW MOTION]" : "", on_ground ? (frozen ? " | ON THE GROUND (Space = restart)" : " | ON THE GROUND (Z = take off)") : "");
+                      simbar.clock.paused ? " [PAUSED]" : (held(GLFW_KEY_M) || simbar.clock.speed < 0.95f) ? " [SLOW MOTION]" : "", on_ground ? (frozen ? " | ON THE GROUND (Space = restart)" : " | ON THE GROUND (Z = take off)") : "");
         glfwSetWindowTitle(win, title);
 
         if (follow) {                               // stay 2.5 m behind (south of) the drone and 0.9 m above it, looking at it
@@ -806,7 +810,9 @@ int main(int argc, char** argv) {
                     if (pid.tab != 3) gui::pid_response_panel(pid, sim_time, ImGui::GetIO().DisplaySize.x, pid.tab == 2 ? 560.0f : 400.0f);
                 } else if (page == 6) {                          // ---- KALMAN: truth against the estimates
                     gui::kalman_panel(kal, *flight, sim_time, ImGui::GetIO().DisplaySize.x);
-                } else if (page >= 7) {                          // ---- HITL: planned page
+                } else if (page == 7) {                          // ---- HITL
+                    hitlui.panel(fp, DS.x);
+                } else if (page > 7) {                          // ---- HITL: planned page
                     gui::coming_page(page, DS.x);
                 } else {                                        // ---- HELP
                     gui::help_panel(DS.x);
@@ -821,6 +827,7 @@ int main(int argc, char** argv) {
         }
         // (the World settings are on the WORLD page now)      // the town on or off restarts the run
         if (!(pager.cur == 4 && sub_world == 1)) pui.drive = pui.turn = 0;      // the rover only drives while its buttons are on the screen
+        if (simbar.draw()) restart();
         gui::frame_end();
 
         if (const char* shot = std::getenv("VIEWER_SHOT")) {      // test helper: VIEWER_SHOT=file.ppm saves one picture and quits.

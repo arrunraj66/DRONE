@@ -18,11 +18,13 @@
 #include "terrain_layer.h"
 #include "plan_airspace.h"
 #include "airspace_layer.h"
+#include "pattern_panel.h"
 
 namespace planui {
 
 struct State {
     plan::Plan plan;
+    patui::State pat;                      // flight patterns and the drawn shape
     int sel = -1;                          // the selected point, -1 for none
     int tool = 0;                          // what a click on the map does: 0 adds a point, 1 adds a corner of the fence
     float speed = 5.0f, climb = 2.0f, new_h = 6.0f;
@@ -112,6 +114,8 @@ inline void map_panel(State& st, const VehicleState& s, const History& hist, con
     ImGui::SameLine();  ImGui::Checkbox("world", &st.world.show);
     ImGui::SameLine();  if (ImGui::SmallButton("reload")) { worldui::reload(st.world);  st.fit = true; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("read %s again.  %s", st.world.path.c_str(), st.world.msg.c_str());
+    ImGui::RadioButton("a shape corner", &st.tool, 2);  ImGui::SameLine();
+    if (ImGui::Button("patterns...")) { st.pat.open = !st.pat.open;  st.tool = st.pat.open ? 2 : 0; }
     tileui::toolbar(st.tiles);
     terrainui::toolbar(st.ground);
     airui::toolbar(st.airports);
@@ -153,6 +157,7 @@ inline void map_panel(State& st, const VehicleState& s, const History& hist, con
             if (pf.poly_on()) { px.push_back(pf.poly_e[0]);  py.push_back(pf.poly_n[0]); }
             ImPlot::PlotLine("##fence_p", px.data(), py.data(), (int)px.size(), ImPlotSpec(ImPlotProp_LineColor, fence_c, ImPlotProp_LineWeight, 1.5f));
         }
+        patui::draw(st.pat);
         const double zx = 0, zy = 0;
         if (!hist.t.empty()) ImPlot::PlotLine("track", hist.pe.data(), hist.pn.data(), (int)hist.t.size());
         ImPlot::PlotScatter("start", &zx, &zy, 1, ImPlotSpec(ImPlotProp_Marker, ImPlotMarker_Square, ImPlotProp_MarkerSize, 8.0f));
@@ -174,7 +179,7 @@ inline void map_panel(State& st, const VehicleState& s, const History& hist, con
             if (ImPlot::DragPoint(100 + (int)i, &x, &y, sel ? k.amber : k.cyan, sel ? 8.0f : 6.0f, 0, &clicked, &hovered, &held)) { q.e = r1(x);  q.n = r1(y); }
             if (clicked || held) st.sel = (int)i;
             if (hovered || held) on_point = true;
-            char t[16];  std::snprintf(t, sizeof t, "%d", (int)i + 1);  ImPlot::PlotText(t, q.e, q.n, ImVec2(10, -10));
+            char t[16];  std::snprintf(t, sizeof t, "%d", (int)i + 1);  if (st.plan.pts.size() <= 40 || sel || i % 10 == 9) ImPlot::PlotText(t, q.e, q.n, ImVec2(10, -10));
         }
         for (size_t i = 0; i < pf.poly_n.size(); ++i) {                    // so can the corners of the fence
             double x = pf.poly_e[i], y = pf.poly_n[i];  bool hv = false, hd = false;
@@ -195,11 +200,13 @@ inline void map_panel(State& st, const VehicleState& s, const History& hist, con
                         const int at = ImGui::GetIO().KeyCtrl ? plan::best_insert(st.plan, mn, me) : (int)st.plan.pts.size();
                         st.plan.pts.insert(st.plan.pts.begin() + at, q);  st.sel = at;
                     }
-                } else { pf.poly_n.push_back(mn);  pf.poly_e.push_back(me); }
+                } else if (st.tool == 1) { pf.poly_n.push_back(mn);  pf.poly_e.push_back(me); }
+                else { st.pat.sn.push_back(mn);  st.pat.se.push_back(me); }
             }
         }
         if (over && ImGui::IsMouseClicked(1)) {                             // a right click removes the point under the mouse
             if (st.tool == 0) { const int i = plan::nearest_point(st.plan, mn, me, reach);  if (i >= 0) { st.plan.pts.erase(st.plan.pts.begin() + i);  st.sel = -1; } }
+            else if (st.tool == 2) patui::remove_near(st.pat, mn, me, reach);
             else { const int i = nearest_corner(pf, mn, me, reach);  if (i >= 0) { pf.poly_n.erase(pf.poly_n.begin() + i);  pf.poly_e.erase(pf.poly_e.begin() + i); } }
         }
         ImPlot::EndPlot();
@@ -366,6 +373,7 @@ inline void plan_page(State& st, GcsLink& link, const VehicleState& s, const His
     list_panel(st, link, s, ok, issues);
     checks_panel(st, issues, est);
     drone_panel(st, link, s, ok, issues);
+    patui::panel(st.pat, st.plan, st.sel, st.fit);
 }
 
 }  // namespace planui

@@ -7,7 +7,9 @@
 // turning rate; the rate controller holds that rate; the mixer turns the pushes into motor commands.
 void Flight::step(Hal& hal) {
     ImuSample imu = hal.read_imu();
-    est_.update(imu);
+    // Resting: motors off or only idling, and not being turned. (In the air the accelerometer is fooled by thrust.)
+    const bool resting = (!armed_ || waiting_) && norm(imu.gyro) < 0.15;
+    est_.update(imu, resting);
     imu_ok_ = imu.valid;
     if (imu.valid) imu_us_ = imu.t_us;
     if (imu.valid) gyro_mag_ = std::sqrt(imu.gyro.x * imu.gyro.x + imu.gyro.y * imu.gyro.y + imu.gyro.z * imu.gyro.z);

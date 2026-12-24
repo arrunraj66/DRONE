@@ -34,7 +34,7 @@ int main() {
         CHECK(count_bad(v, 1) == 1 && count_bad(v, 2) == 1, "0.2 m and 150 m are both refused (0.5 to 100 m)");
         p = make({{10, 0, 6, -1}});
         CHECK(has_bad(check(p)), "a negative wait is refused");
-        Plan big;  for (int i = 0; i < 51; ++i) big.pts.push_back({(float)i, 0, 6, 0});
+        Plan big;  for (int i = 0; i < MISSION_MAX + 1; ++i) big.pts.push_back({(float)i, 0, 6, 0});
         CHECK(count_bad(check(big), -1) == 1, "51 points are too many");
         big.pts.pop_back();  big.pts.pop_back();  big.land_at_end = true;
         CHECK(count_bad(check(big), -1) == 0, "49 points plus a landing are 50 items: allowed");

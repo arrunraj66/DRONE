@@ -102,7 +102,7 @@ inline int rail_bar(Pager& pg, float W, float dt, double sim_time, float fps, bo
     dl->AddRectFilled(ImVec2(0, pg.underline_x + 6 * s), ImVec2(3 * s, pg.underline_x + ih - 6 * s), U(k.cyan, 1));
     for (int i = 0; i < N_PAGES; ++i) {
         const int p = RAIL_ORDER[i];
-        const bool on = p == pg.cur, soon = p >= 7;
+        const bool on = p == pg.cur, soon = p > 7;
         ImGui::SetCursorScreenPos(ImVec2(0, y0 + i * ih));
         ImGui::PushID(p);
         if (ImGui::InvisibleButton("item", ImVec2(rw, ih))) clicked = p;

@@ -3,7 +3,7 @@
 // them into metres on its own map when the mission starts.
 #pragma once
 
-constexpr int MISSION_MAX = 50;          // longest mission accepted
+constexpr int MISSION_MAX = 200;         // longest mission accepted
 
 struct Waypoint {
     double lat_deg = 0, lon_deg = 0;     // where. For a landing point, 0 and 0 mean "land right here"

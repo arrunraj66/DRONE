@@ -14,7 +14,7 @@ Quat from_rotvec(Vec3 r) {
 }
 }  // namespace
 
-void AttitudeEstimator::update(const ImuSample& imu) {
+void AttitudeEstimator::update(const ImuSample& imu, bool resting) {
     if (!imu.valid) return;
 
     if (!started_) {                                  // first sample: take roll and pitch straight from the accelerometer
@@ -43,8 +43,10 @@ void AttitudeEstimator::update(const ImuSample& imu) {
     }
 
     // 3) learn the gyro offset, then correct the gyro and nudge it toward the accelerometer
-    bias_ = bias_ - p_.bias_gain * dt * e;
-    Vec3 w = imu.gyro - bias_ + p_.tilt_gain * e;
+    const double kp = resting ? std::max(p_.tilt_gain, p_.ground_tilt_gain) : p_.tilt_gain;
+    const double ki = resting ? std::max(p_.bias_gain, p_.ground_bias_gain) : p_.bias_gain;
+    bias_ = bias_ - ki * dt * e;
+    Vec3 w = imu.gyro - bias_ + kp * e;
 
     // 4) turn by (w * dt), keeping the rotation a pure rotation
     q_ = normalized(q_ * from_rotvec(w * dt));

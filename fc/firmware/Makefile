@@ -61,3 +61,16 @@ clean:
 >rm -rf build
 
 .PHONY: all size flash clean
+
+# ---- HITL firmware:   make hitl    ->  build/hitl.bin      make hitl-flash (ST-Link) ----
+HITL_OBJS = build/startup.o build/hitl_main.o $(patsubst $(ROOT)/vehicle/quad/%.cpp,build/flight_%.o,$(FLIGHT))
+hitl: build/hitl.elf build/hitl.bin
+build/hitl_main.o: hitl_main.cpp hitl_app.h h7_regs.h $(ROOT)/libs/hitl_proto.h | build
+>$(CXX) $(CXXFLAGS) -c $< -o $@
+build/hitl.elf: $(HITL_OBJS) build/linker.ld
+>$(CXX) $(HITL_OBJS) $(LDFLAGS) -lm -o $@
+build/hitl.bin: build/hitl.elf
+>$(OBJCOPY) -O binary $< $@
+hitl-flash: build/hitl.elf
+>openocd -f interface/stlink.cfg -f target/stm32h7x.cfg -c "program build/hitl.elf verify reset exit"
+.PHONY: hitl hitl-flash

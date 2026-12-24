@@ -375,3 +375,19 @@ if(TARGET mavlink_link AND TARGET flight_viewer)
   target_link_libraries(flight_viewer mavlink_link)
   target_compile_definitions(flight_viewer PRIVATE HAVE_MAVLINK=1 FLIGHT_PARAMS_PATH=\"${CMAKE_SOURCE_DIR}/config/flight_params.cfg\")
 endif()
+
+# ---- HITL: the board in the loop ----
+quad_test(test_hitl flight)
+target_include_directories(test_hitl PRIVATE firmware)
+add_executable(hitl_fake_board tools/hitl_fake_board.cpp)
+target_include_directories(hitl_fake_board PRIVATE firmware)
+target_link_libraries(hitl_fake_board flight)
+add_executable(hitl_fly tools/hitl_fly.cpp)
+target_include_directories(hitl_fly PRIVATE link)
+target_link_libraries(hitl_fly hal_sim flight)
+target_compile_definitions(hitl_fly PRIVATE CFG_PATH=\"${CMAKE_SOURCE_DIR}/config/vehicle.cfg\" SIM_CFG_PATH=\"${CMAKE_SOURCE_DIR}/config/sim_sensors.cfg\")
+if(TARGET flight_viewer)
+  target_include_directories(flight_viewer PRIVATE link)
+endif()
+
+quad_test(test_patterns)    # flight patterns and the simulation clock

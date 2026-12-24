@@ -6,6 +6,10 @@
 #include "hal.h"
 
 volatile FwStats g_stats;
+#if defined(__arm__)                     // no heap on the board: keeps free() and malloc() out, so it links
+void operator delete(void*) noexcept {}
+void operator delete(void*, unsigned int) noexcept {}
+#endif
 
 namespace {
 
