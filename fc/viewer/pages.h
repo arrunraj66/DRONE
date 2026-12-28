@@ -213,7 +213,7 @@ inline void help_panel(float W) {
         {"C", "camera: follow / free"},      {"WASD RF  arrows", "free camera (after C)"}, {"ESC", "quit"},
     };
     static const Row look[] = {
-        {"F5-F8", "jump to the first four pages"},  {"TAB  SHIFT+TAB", "next / previous page"}, {", .", "previous / next page"},
+        {"CTRL+K", "command palette: type to find any page or action"}, {"F5-F8", "jump to the first four pages"},  {"TAB  SHIFT+TAB", "next / previous page"}, {", .", "previous / next page"},
         {"F2", "HUD: auto / on / off"},  {"F3", "neon / daylight scene"},     {"V", "next drone model"},
         {"P", "next colour theme"},          {"F4", "fold the side rail"},          {"1-9", "barometer keys, see SENSORS"},
     };

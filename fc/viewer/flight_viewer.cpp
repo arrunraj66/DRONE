@@ -21,6 +21,7 @@
 #include "plots.h"
 #include "flight_panel.h"
 #include "safety.h"
+#include "palette.h"
 #include "hud.h"
 #include "neon.h"
 #include "geo.h"
@@ -329,10 +330,41 @@ int main(int argc, char** argv) {
     };
     auto held = [&](int key) { return !ImGui::GetIO().WantTextInput && glfwGetKey(win, key) == GLFW_PRESS; };
 
+    // The command palette (Ctrl+K): everything that can be done, by name.
+    gui::Palette palette;
+    std::vector<gui::Command> commands;
+    {
+        using gui::Command;
+        const char* const page_hint[8] = {"", "", "", "", "", "", "", ""};
+        (void)page_hint;
+        for (int i = 0; i < gui::N_PAGES; ++i) {
+            const int pg = gui::RAIL_ORDER[i];
+            commands.push_back({std::string("Go to ") + gui::page_name(pg), pg < 4 ? "F" + std::to_string(5 + pg) : "", [&pager, pg] { pager.go(pg); }, {}});
+        }
+        commands.push_back({"Restart the flight", "Space", [&] { restart();  gui::toast("Flight restarted", gui::Level::Info); }, {}});
+        commands.push_back({"Pause or resume the simulation", "", [&] { simbar.clock.paused = !simbar.clock.paused; }, {}});
+        commands.push_back({"Normal speed (1x)", "", [&] { simbar.clock.speed = 1; }, {}});
+        commands.push_back({"Arm", "Z", [&] { gui::try_arm(*flight); }, [&] { return !flight->armed(); }});
+        commands.push_back({"Disarm", "", [&] { flight->disarm(); }, [&] { return flight->armed(); }});
+        commands.push_back({"Take off", "Z, Z", [&] { flight->takeoff_to(START_HEIGHT); }, [&] { return flight->armed(); }});
+        commands.push_back({"Hold height", "", [&] { flight->hold_height(START_HEIGHT); }, [&] { return flight->armed(); }});
+        commands.push_back({"Land", "", [&] { flight->land(); }, [&] { return flight->armed(); }});
+        commands.push_back({"Return home", "", [&] { if (!flight->return_home()) gui::toast("Cannot return home yet (no GPS fix)", gui::Level::Warn); }, [&] { return flight->armed(); }});
+        commands.push_back({"Toggle bench mode (arm without checks)", "", [&] { gui::safety().bench = !gui::safety().bench;  gui::toast(gui::safety().bench ? "Bench mode on: arming is not blocked" : "Bench mode off", gui::Level::Warn); }, {}});
+        commands.push_back({"Toggle simulated link loss", "", [&] { gui::safety().link_lost = !gui::safety().link_lost; }, {}});
+        commands.push_back({"Toggle heads-up display", "", [&] { show_hud = !show_hud; }, {}});
+        commands.push_back({"Toggle animations", "", [&] { gui::settings().motion = !gui::settings().motion;  gui::settings_save(); }, {}});
+        int na = 0;
+        const gui::Accent* ac = gui::accents(na);
+        for (int i = 0; i < na; ++i)
+            commands.push_back({std::string("Accent colour: ") + ac[i].name, "", [i] { gui::settings().accent = i;  gui::restyle();  gui::settings_save(); }, {}});
+        commands.push_back({"Quit", "Esc", [&win] { glfwSetWindowShouldClose(win, GLFW_TRUE); }, {}});
+    }
+
     double last = glfwGetTime();
     double roll_t = 0, pitch_t = 0, throttle = fp.hover_throttle;      // what we are asking for right now
     while (!glfwWindowShouldClose(win)) {
-        if (glfwGetKey(win, GLFW_KEY_ESCAPE) == GLFW_PRESS) break;
+        if (!palette.open && glfwGetKey(win, GLFW_KEY_ESCAPE) == GLFW_PRESS) break;      // Esc closes the palette first
         double now = glfwGetTime();
         double dt = now - last;
         last = now;
@@ -819,8 +851,6 @@ int main(int argc, char** argv) {
                     gui::kalman_panel(kal, *flight, sim_time, ImGui::GetIO().DisplaySize.x);
                 } else if (page == 7) {                          // ---- HITL
                     hitlui.panel(fp, DS.x);
-                } else if (page > 7) {                          // ---- HITL: planned page
-                    gui::coming_page(page, DS.x);
                 } else {                                        // ---- HELP
                     gui::help_panel(DS.x);
                 }
@@ -845,6 +875,7 @@ int main(int argc, char** argv) {
             gui::safety().batt_pct = qp.battery.capacity_ah > 0 ? 100.0 * std::max(0.0, s.charge_ah) / qp.battery.capacity_ah : -1;
             gui::safety_tick(*flight, (float)std::min(dt, 0.1));
             gui::alarm_overlay(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
+            gui::palette_draw(palette, commands, ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
             gui::toasts_draw(ImGui::GetIO().DisplaySize.x);
         }
         gui::frame_end();
@@ -856,6 +887,7 @@ int main(int argc, char** argv) {
             if (frames == 0 && std::getenv("VIEWER_PAGE")) { pager.cur = std::atoi(std::getenv("VIEWER_PAGE"));  pager.underline_x = -1; }
             if (go && frames == 100) pager.go(std::atoi(go));
             if (std::getenv("VIEWER_TOAST") && frames == 120) { gui::toast("Vehicle change refused: thrust below weight", gui::Level::Error);  gui::toast("Board connected: it is flying the drone", gui::Level::Ok); }
+            if (const char* pq = std::getenv("VIEWER_PALETTE")) { if (frames == 100) { palette.open = true;  palette.focus = true;  std::snprintf(palette.query, sizeof palette.query, "%s", pq); } }
             if (std::getenv("VIEWER_ALARM") && frames == 120) { gui::safety().alarm_text = "LINK LOST - RETURNING HOME";  gui::safety().alarm = 1;  gui::safety().alarm_hold = 6; }
             if (++frames == (go ? 112 : 150)) {
                 std::vector<unsigned char> px((size_t)w * h * 3), flip((size_t)w * h * 3);

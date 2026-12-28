@@ -178,35 +178,4 @@ inline int rail_bar(Pager& pg, float W, float dt, double sim_time, float fps, bo
     return clicked;
 }
 
-// The pages that are planned but not built yet: one panel that says what will be on the page.
-inline void coming_page(int page, float W) {
-    struct Info { const char* batch;  const char* what;  const char* line[4]; };
-    static const Info info[4] = {
-        {"C", "Place the world with the mouse: click the ground and drop a building, a tree, a pad, a wind column or a no-fly circle, then drag it.",
-         {"environment: time of day, fog, rain, wind", "world editor with mouse placement", "movable objects and the rover", "save and load the world file"}},
-        {"D", "The control loops, live: every PID loop of the drone with its target, its real value and its output drawn as it flies.",
-         {"rate loops (roll, pitch, yaw), then angle and height", "sliders for P, I and D that act while it flies", "a step-response button and a picture of the loop", "the D term and its filter, explained with the graphs"}},
-        {"D", "The estimator, step by step: first one number (height) with a barometer, then the three-number height filter, then the full one.",
-         {"the guess, the measurement and the gain, on a graph", "how the uncertainty grows and shrinks", "noise sliders you can change while it runs", "needs the Kalman code lesson first"}},
-        {"D", "The real board in the loop: this viewer shows what the board does while the board flies the simulated drone.",
-         {"link status, lost packets and step time", "sensor data going to the board, motor numbers coming back", "the same graphs as the simulation, side by side", "needs the HITL link code first"}},
-    };
-    const Info& in = info[std::max(0, std::min(3, page - 4))];
-    char title[64];
-    std::snprintf(title, sizeof title, "%s   COMING IN BATCH %s", page_name(page), in.batch);
-    if (!panel_begin("COMING", ImVec2(W * 0.5f, top_margin() + 24 * fonts().scale), ImVec2(0.5f, 0), 620)) { ImGui::End();  return; }
-    heading(title);
-    ImGui::Separator();
-    ImGui::TextWrapped("%s", in.what);
-    ImGui::Spacing();
-    for (const char* l : in.line) {
-        ImGui::TextColored(col().amber, "+");
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", l);
-    }
-    ImGui::Spacing();
-    ImGui::TextDisabled("Nothing on this page works yet. The pages that do are FLIGHT, VEHICLE, WORLD, SENSORS, PID and HELP.");
-    ImGui::End();
-}
-
 }  // namespace gui

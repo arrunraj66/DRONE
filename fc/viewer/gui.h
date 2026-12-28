@@ -69,7 +69,7 @@ inline void theme(float scale) {
     st = ImGuiStyle();  st.FontSizeBase = font_base;   // start from the defaults every time, so the theme can be applied again (a new accent) without sizes growing
     st.WindowRounding = 0;  st.FrameRounding = 1;  st.GrabRounding = 1;  st.ChildRounding = 0;  st.PopupRounding = 0;  st.TabRounding = 0;
     st.WindowPadding = ImVec2(14, 10);  st.FramePadding = ImVec2(8, 4);  st.ItemSpacing = ImVec2(8, 7);
-    st.WindowBorderSize = 1;  st.FrameBorderSize = 1;  st.GrabMinSize = 10;
+    st.WindowBorderSize = 1;  st.FrameBorderSize = 1;  st.GrabMinSize = 8;
     st.WindowTitleAlign = ImVec2(0.0f, 0.5f);  st.SeparatorTextBorderSize = 1;  st.ScrollbarSize = 10;
     ImVec4* c = st.Colors;
     const Colours& k = col();
@@ -85,8 +85,8 @@ inline void theme(float scale) {
     c[ImGuiCol_FrameBg]        = a(k.cyan_dim, 0.22f);
     c[ImGuiCol_FrameBgHovered] = a(k.cyan_dim, 0.40f);
     c[ImGuiCol_FrameBgActive]  = a(k.cyan_dim, 0.60f);
-    c[ImGuiCol_SliderGrab]     = k.cyan;
-    c[ImGuiCol_SliderGrabActive] = ImVec4(0.90f, 1.00f, 1.00f, 1.00f);
+    c[ImGuiCol_SliderGrab]     = ImVec4(k.cyan.x, k.cyan.y, k.cyan.z, 0.50f);       // see-through, so the value written over it stays readable
+    c[ImGuiCol_SliderGrabActive] = ImVec4(k.cyan.x, k.cyan.y, k.cyan.z, 0.80f);
     c[ImGuiCol_Button]         = a(k.cyan_dim, 0.45f);
     c[ImGuiCol_ButtonHovered]  = a(k.cyan_dim, 0.80f);
     c[ImGuiCol_ButtonActive]   = a(k.cyan, 0.85f);
