@@ -50,4 +50,11 @@ jobs:
           cmake -S fc -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(nproc)" --target flight_viewer
       - name: UI tests under a virtual display
-        run: xvfb-run -a -s "-screen 0 1400x900x24" ctest --test-dir build -R '^ui_' --output-on-failure
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1400x900x24" ctest --test-dir build -R '^ui_' --output-on-failure 2>&1 | tee ui.log
+      - name: Show what failed
+        if: failure()
+        run: |
+          msg=$(grep -E "FAIL|got:|checks|Failed|Timeout|did not|no LOG|Error" ui.log | head -30 | cut -c1-400 | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=ui-tests failed::${msg}"
