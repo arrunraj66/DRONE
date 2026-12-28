@@ -1,0 +1,35 @@
+# Builds the whole project (flight code, simulator, viewer, ground station) and runs every test on each push and pull request.
+# Warnings are errors (see fc/CMakeLists.txt), so a new warning fails the build. Both a Debug and a Release build run,
+# because some mistakes (out-of-bounds copies, for example) only show up once the compiler optimises.
+name: build-and-test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools and the viewer's libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ make libglfw3-dev libgl1-mesa-dev xorg-dev
+
+      - name: Configure
+        run: cmake -S fc -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Check the viewer and the ground station were built
+        run: test -x build/flight_viewer && test -x build/gcs
+
+      - name: Test
+        run: ctest --test-dir build -j"$(nproc)" --output-on-failure

@@ -22,7 +22,8 @@ int main() {
     const auto f = mavinspect::fields(m.msgid, (const uint8_t*)_MAV_PAYLOAD(&m), m.len);
     CHECK(std::string(mavinspect::name_of(m.msgid)) == "ATTITUDE", "the message name is found from its id");
     CHECK(f.size() == 7 && field(f, "time_boot_ms") == "1234" && field(f, "roll") == "0.5" && field(f, "pitch") == "-0.25", "ATTITUDE: seven fields with the right numbers");
-    mavlink_msg_statustext_pack_chan(7, 1, MAVLINK_COMM_1, &m, MAV_SEVERITY_INFO, "Ready to arm", 0, 0);
+    char ready[50] = "Ready to arm";                       // the packer always copies 50 characters, so give it 50
+    mavlink_msg_statustext_pack_chan(7, 1, MAVLINK_COMM_1, &m, MAV_SEVERITY_INFO, ready, 0, 0);
     const auto g = mavinspect::fields(m.msgid, (const uint8_t*)_MAV_PAYLOAD(&m), m.len);
     CHECK(field(g, "text") == "Ready to arm" && field(g, "severity") == "6", "a text field shows as text, an enum as its number");
     mavlink_msg_heartbeat_pack_chan(7, 1, MAVLINK_COMM_1, &m, MAV_TYPE_QUADROTOR, MAV_AUTOPILOT_GENERIC, 81, 5, MAV_STATE_ACTIVE);

@@ -12,6 +12,8 @@
 
 static bool   g_counting = false;
 static long   g_allocs = 0;
+// We replace new and delete on purpose (to count allocations); newer compilers misread the malloc/free pair as a mismatch.
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
 void* operator new(std::size_t n) {
     if (g_counting) ++g_allocs;
     if (void* p = std::malloc(n ? n : 1)) return p;

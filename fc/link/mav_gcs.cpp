@@ -135,7 +135,7 @@ void GcsLink::request_params() {
 }
 void GcsLink::sim_pose(int what, float roll_deg, float pitch_deg) { command(MAV_CMD_USER_1, (float)what, roll_deg, pitch_deg); }
 void GcsLink::set_param(const std::string& name, float value) {
-    char id[16] = {0};  std::strncpy(id, name.c_str(), 16);
+    char id[16] = {0};  std::memcpy(id, name.c_str(), std::min<size_t>(name.size(), 16));      // the MAVLink field is 16 characters and may have no terminator
     mavlink_message_t m;
     mavlink_msg_param_set_pack_chan(MY_SYS, MY_COMP, CHAN, &m, (uint8_t)(st_.sysid ? st_.sysid : 1), MAV_COMP_ID_AUTOPILOT1,
                                     id, value, MAV_PARAM_TYPE_REAL32);
