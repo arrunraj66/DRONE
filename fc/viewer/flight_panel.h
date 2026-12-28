@@ -5,6 +5,7 @@
 #include <cmath>
 #include "flight.h"
 #include "gui.h"
+#include "safety.h"
 
 namespace gui {
 
@@ -52,7 +53,7 @@ inline void flight_panel(Flight& f, double truth_m, float screen_w) {
     ImGui::SameLine();
     if (ImGui::Button("Land", ImVec2(60, 0))) f.land();
     ImGui::SameLine();
-    if (ImGui::Button(f.armed() ? "Disarm" : "Arm", ImVec2(60, 0))) { if (f.armed()) f.disarm(); else f.arm(); }
+    if (ImGui::Button(f.armed() ? "Disarm" : "Arm", ImVec2(60, 0))) { if (f.armed()) f.disarm(); else try_arm(f); }
     ImGui::TextDisabled(!f.armed() ? "1. press Arm (or Z)" : f.waiting() ? "2. press Take off (or Z again)" : "Z and X still fly it by hand");
     ImGui::End();
 }

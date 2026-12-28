@@ -20,6 +20,7 @@
 #include "vehicle_panel.h"
 #include "plots.h"
 #include "flight_panel.h"
+#include "safety.h"
 #include "hud.h"
 #include "neon.h"
 #include "geo.h"
@@ -412,7 +413,7 @@ int main(int argc, char** argv) {
         gui::pid_step_command(pid, sim_time, roll_t, pitch_t);      // a PID step test takes over roll or pitch while it runs
         const bool pad_moved = play.gamepad(roll_t, pitch_t, yaw_rate, STICK);
         {   const bool up = held(GLFW_KEY_Z) || play.pad_throttle > 0.02;
-            if (up && !z_wait && !flight->armed()) { flight->arm();  z_wait = true; }                // first press: arm, motors idle
+            if (up && !z_wait && !flight->armed()) { gui::try_arm(*flight);  z_wait = true; }                // first press: arm, motors idle
             else if (up && !z_wait && flight->waiting()) { flight->takeoff_to(START_HEIGHT);  z_wait = true; }   // second press: take off
             if (!up) z_wait = false; }
         if (pad_moved && !z_wait) flight->fly_by_stick();
@@ -703,6 +704,7 @@ int main(int argc, char** argv) {
                         gui::hud_draw(hud, DS.x, DS.y);
                     }
                     gui::flight_panel(*flight, -s.pos.z, DS.x);
+                    gui::preflight_panel(*flight);
                 } else if (page == 1) {                         // ---- VEHICLE: the numbers of the drone, how it looks, the weather
                     const char* const vtabs[6] = {"SELECT", "DESIGN", "BUILD", "LOOK", "NUMBERS", "LAB"};
                     if (live) gui::sub_tabs(vtabs, 6, sub_vehicle, DS.x);
@@ -840,6 +842,9 @@ int main(int argc, char** argv) {
             if (armed_now != was_armed) gui::toast(armed_now ? "Armed" : "Disarmed", armed_now ? gui::Level::Warn : gui::Level::Info);
             if (simbar.clock.paused != was_paused) gui::toast(simbar.clock.paused ? "Simulation paused" : "Simulation running", gui::Level::Info);
             was_linked = linked;  was_armed = armed_now;  was_paused = simbar.clock.paused;
+            gui::safety().batt_pct = qp.battery.capacity_ah > 0 ? 100.0 * std::max(0.0, s.charge_ah) / qp.battery.capacity_ah : -1;
+            gui::safety_tick(*flight, (float)std::min(dt, 0.1));
+            gui::alarm_overlay(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
             gui::toasts_draw(ImGui::GetIO().DisplaySize.x);
         }
         gui::frame_end();
@@ -850,6 +855,7 @@ int main(int argc, char** argv) {
             if (frames == 0 && std::getenv("VIEWER_PAGE")) { pager.cur = std::atoi(std::getenv("VIEWER_PAGE"));  pager.underline_x = -1; }
             if (go && frames == 100) pager.go(std::atoi(go));
             if (std::getenv("VIEWER_TOAST") && frames == 120) { gui::toast("Vehicle change refused: thrust below weight", gui::Level::Error);  gui::toast("Board connected: it is flying the drone", gui::Level::Ok); }
+            if (std::getenv("VIEWER_ALARM") && frames == 120) { gui::safety().alarm_text = "LINK LOST - RETURNING HOME";  gui::safety().alarm = 1;  gui::safety().alarm_hold = 6; }
             if (++frames == (go ? 112 : 150)) {
                 std::vector<unsigned char> px((size_t)w * h * 3), flip((size_t)w * h * 3);
                 glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
