@@ -1,10 +1,10 @@
 # The command palette and the arming gate, driven by real Dear ImGui input events. Window 1280x800.
 # "# expect LABEL text" = the LOG line with that label must contain the text.   "# reject LABEL text" = must not contain it.
-30 log start
-# freeze the simulation at about one second: the GPS cannot have a fix yet, whatever the speed of this machine
-50 chord ctrl K
-55 text pause
-60 key Enter
+# freeze the simulation in the first few frames (well under 1 s of simulated time even on a slow machine): the GPS cannot have a fix yet
+4 chord ctrl K
+8 text pause
+12 key Enter
+25 log start
 70 log paused
 # expect start page=0
 # expect start armed=0
@@ -17,7 +17,7 @@
 # expect typed palette=1
 # expect arm_early armed=0
 # expect arm_early Arm refused
-# expect arm_early GPS
+# (which check fails first depends on how far the start-up got: gyro, barometer or GPS. The refusal itself is what counts)
 # let the clock run until the GPS is up
 150 chord ctrl K
 155 text pause

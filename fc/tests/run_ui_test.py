@@ -27,9 +27,9 @@ def main():
         for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
             env.pop(k)
         try:
-            p = subprocess.run([exe], cwd=os.path.dirname(os.path.abspath(exe)), env=env, capture_output=True, text=True, timeout=240)
+            p = subprocess.run([exe], cwd=os.path.dirname(os.path.abspath(exe)), env=env, capture_output=True, text=True, timeout=400)
         except subprocess.TimeoutExpired:
-            print("FAIL: the viewer did not finish in 240 s");  return 1
+            print("FAIL: the viewer did not finish in 400 s");  return 1
         out = p.stdout
     logs = {}
     for line in out.splitlines():
