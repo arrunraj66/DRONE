@@ -95,6 +95,41 @@ inline Stats stats(const std::vector<double>& v) {
     s.mean = sum / (double)v.size();  return s;
 }
 
+// ---- comparing two flights (batch 3) ----
+// when the drone left the ground: the first row that is armed and above half a metre. -1 = it never did
+inline double takeoff_time(const Log& l) {
+    for (const Sample& s : l.rows) if (s.armed > 0.5 && s.height_m > 0.5) return s.t;
+    return -1;
+}
+// the value of one column at a time, by straight lines between the rows (held at the ends)
+inline double at_time(const Log& l, int col, double t) {
+    if (l.rows.empty()) return 0;
+    auto it = std::lower_bound(l.rows.begin(), l.rows.end(), t, [](const Sample& s, double v) { return s.t < v; });
+    if (it == l.rows.begin()) return value(*it, col);
+    if (it == l.rows.end()) return value(l.rows.back(), col);
+    const Sample& a = *(it - 1);  const Sample& b = *it;
+    const double k = b.t > a.t ? (t - a.t) / (b.t - a.t) : 0;
+    return value(a, col) + k * (value(b, col) - value(a, col));
+}
+// how far apart two logs are in one column, over the time both cover. shift: b's time + shift = a's time
+struct Diff { double rms = 0, worst = 0, seconds = 0;  size_t n = 0; };
+inline Diff difference(const Log& a, const Log& b, int col, double shift) {
+    Diff d;
+    if (a.rows.empty() || b.rows.empty()) return d;
+    const double from = std::max(a.rows.front().t, b.rows.front().t + shift), to = std::min(a.rows.back().t, b.rows.back().t + shift);
+    double sum = 0, first = 0, last = 0;
+    for (const Sample& s : a.rows) {
+        if (s.t < from || s.t > to) continue;
+        double e = value(s, col) - at_time(b, col, s.t - shift);
+        if (col == 3) e = std::remainder(e, 360.0);                     // yaw: 359 and 1 degree are 2 apart
+        sum += e * e;  d.worst = std::max(d.worst, std::fabs(e));
+        if (!d.n) first = s.t;
+        last = s.t;  ++d.n;
+    }
+    if (d.n) { d.rms = std::sqrt(sum / (double)d.n);  d.seconds = last - first; }
+    return d;
+}
+
 // writes samples to a file, at most one every `min_period_s`
 class Recorder {
 public:

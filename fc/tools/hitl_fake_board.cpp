@@ -14,7 +14,7 @@ int main() {
     termios t{};  ::tcgetattr(keep, &t);  ::cfmakeraw(&t);  ::tcsetattr(keep, TCSANOW, &t);
     std::printf("fake board on %s  (Ctrl+C to stop)\n", name);  std::fflush(stdout);
     static HitlApp app;
-    uint8_t in[256], out[hitl::MAX_WIRE];
+    uint8_t in[256], out[HitlApp::OUT_MAX];
     for (;;) {
         const ssize_t n = ::read(fd, in, sizeof in);
         if (n <= 0) { ::usleep(1000);  continue; }

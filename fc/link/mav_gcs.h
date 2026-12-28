@@ -7,6 +7,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "callouts.h"
+#include "geofence.h"
 #include "mission.h"
 #include "transport.h"
 
@@ -63,6 +65,12 @@ public:
     void hold_position();                                // stay where you are
     void go_to(double lat_deg, double lon_deg, float height_m = -1);     // fly to a spot; height < 0 = keep the height
     void upload_mission(const std::vector<Waypoint>& w);   // send a list (the answer arrives as mission().last_result)
+    void upload_fence(const GeoFence& f);                // sent after whatever is still being sent
+    void upload_rally(const RallyList& r);
+    void set_home(double lat_deg, double lon_deg);       // where "return home" goes
+    void return_home();
+    void release_load();                                 // open the servo / gripper
+    void sim_pose(int what, float roll_deg, float pitch_deg);   // SIMULATOR ONLY: 0 let go, 1 hold this attitude, 2 turn every way
     void download_mission();                             // ask for the drone's list (arrives as mission().items)
     void clear_mission();
     void start_mission(int first = 0);
@@ -78,6 +86,7 @@ public:
     const std::vector<ParamEntry>& params() const { return params_; }
     int  params_expected() const { return params_expected_; }
     std::deque<std::string>& log() { return log_; }      // newest text last
+    const std::vector<callouts::Text>& texts() const { return texts_; }      // the drone's newest messages, numbered
     static const char* mode_name(uint32_t custom_mode);          // height part: "hold height", ...
     static const char* pos_name(uint32_t custom_mode);           // position part: "holding position", ...
     long bad_packets() const { return bad_; }
@@ -97,11 +106,16 @@ private:
     std::vector<ParamEntry> params_;
     int params_expected_ = 0;
     std::deque<std::string> log_;
+    std::vector<callouts::Text> texts_;  long text_serial_ = 0;
     long bad_ = 0;
     bool streams_asked_ = false;
     std::vector<MsgStat> stats_;  std::vector<std::pair<int, int>> seqs_;  long lost_ = 0, msgs_total_ = 0;
     uint64_t bytes_total_ = 0, bytes_win_start_ = 0, bytes_win_us_ = 0;  double bytes_rate_ = 0;
     MissionLink ms_;
     bool hb_on_ = true;  uint64_t next_hb_ = 0;
-    std::vector<Waypoint> up_;  int tx_next_ = 0, tries_ = 0, dl_count_ = 0;  uint64_t now_us_ = 0, last_tx_us_ = 0;
+    struct UpItem { int cmd = 0, frame = 0;  float p1 = 0, p2 = 0, z = 0;  double lat = 0, lon = 0; };
+    struct Upload { int type = 0;  std::vector<UpItem> items; };     // 0 = mission, 1 = fence, 2 = rally
+    void begin_upload(Upload u);
+    std::deque<Upload> waiting_;  std::vector<UpItem> up_;  int up_type_ = 0;
+    int tx_next_ = 0, tries_ = 0, dl_count_ = 0;  uint64_t now_us_ = 0, last_tx_us_ = 0;
 };

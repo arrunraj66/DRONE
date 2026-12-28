@@ -10,6 +10,7 @@
 #include <cstring>
 #include "gui.h"
 #include "menu.h"
+#include "ui_kit.h"
 
 namespace gui {
 
@@ -44,7 +45,7 @@ struct Pager {
     }
     bool moving() const { return prev >= 0; }
     float ease() const { const float u = 1 - t;  return 1 - u * u * u * u; }           // fast start, soft landing
-    float distance() const { return 260.0f * fonts().scale; }
+    float distance() const { return settings().motion ? 260.0f * fonts().scale : 0.0f; }
 
     // Draw the pages. `fn(page, live)` draws one page; live is false for the page that is leaving (look, but do not touch).
     template <class F> void draw(F&& fn) {
@@ -68,7 +69,7 @@ struct Pager {
 
 // A vertical scan line that crosses the screen during a page change, with a soft glow trailing behind it.
 inline void scan_sweep(const Pager& p, float W, float H) {
-    if (!p.moving()) return;
+    if (!p.moving() || !settings().motion) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const float e = p.ease(), s = fonts().scale;
     const float x = p.dir > 0 ? W * e : W * (1 - e);
@@ -155,12 +156,6 @@ inline int nav_bar(Pager& pg, float W, float dt, double sim_time, float fps, boo
     return clicked;
 }
 
-// A section title inside a panel, in the display font.
-inline void heading(const char* text) {
-    ImGui::PushFont(fonts().title, ImGui::GetStyle().FontSizeBase * 0.95f);
-    ImGui::TextColored(col().cyan, "%s", text);
-    ImGui::PopFont();
-}
 
 // The lines of one menu group as touch-friendly rows: name, value, minus and plus, and a button back to the file's number.
 // Returns true when a number changed (the viewer restarts the run, or rebuilds the vehicle, exactly as it did for the keyboard menu).
@@ -180,7 +175,7 @@ inline bool menu_group_rows(Menu& m, const char* group) {
         char value[48];
         if (it.n_names > 0) std::snprintf(value, sizeof value, "%s", it.names[(int)std::lround(*it.value) % it.n_names]);
         else if (it.is_switch) std::snprintf(value, sizeof value, "%s", *it.value > 0.5 ? "ON" : "OFF");
-        else std::snprintf(value, sizeof value, "%.4g %s", *it.value, it.unit);
+        else std::snprintf(value, sizeof value, "%.4g %s", *it.value, pretty_unit(it.unit));
         ImGui::PushID(mine[k]);
         ImGui::PushStyleColor(ImGuiCol_Text, differs ? col().amber : col().text);
         ImGui::AlignTextToFramePadding();
@@ -210,7 +205,7 @@ inline bool menu_group_rows(Menu& m, const char* group) {
 
 // the HELP page: every key, in two columns of a panel
 inline void help_panel(float W) {
-    if (!panel_begin("CONTROLS", ImVec2(W * 0.5f, top_margin()), ImVec2(0.5f, 0), 720)) { ImGui::End();  return; }
+    if (!panel_begin("CONTROLS", ImVec2(24, top_margin()), ImVec2(0, 0), 600)) { ImGui::End();  return; }
     struct Row { const char* key;  const char* what; };
     static const Row fly[] = {
         {"J  L", "roll left / right"},       {"I  K", "pitch forward / back"},   {"U  O", "turn left / right"},
@@ -218,7 +213,7 @@ inline void help_panel(float W) {
         {"C", "camera: follow / free"},      {"WASD RF  arrows", "free camera (after C)"}, {"ESC", "quit"},
     };
     static const Row look[] = {
-        {"F5-F8", "jump to a page"},         {"TAB  SHIFT+TAB", "next / previous page"}, {", .", "previous / next page"},
+        {"F5-F8", "jump to the first four pages"},  {"TAB  SHIFT+TAB", "next / previous page"}, {", .", "previous / next page"},
         {"F2", "HUD: auto / on / off"},  {"F3", "neon / daylight scene"},     {"V", "next drone model"},
         {"P", "next colour theme"},          {"F4", "fold the side rail"},          {"1-9", "barometer keys, see SENSORS"},
     };
@@ -232,6 +227,7 @@ inline void help_panel(float W) {
     ImGui::Spacing();
     ImGui::TextDisabled("Every number you change here is in memory only: your config files are never written.");
     ImGui::End();
+    settings_panel(W);
 }
 
 }  // namespace gui

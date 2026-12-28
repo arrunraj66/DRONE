@@ -90,6 +90,7 @@ quad_test(test_sensor_multi mavlink_link)         # piece M7c: three IMUs, agree
   quad_test(test_tcp mavlink_link)
   add_executable(sitl tools/sitl.cpp)
   target_link_libraries(sitl hal_sim flight mavlink_link)
+  target_include_directories(sitl PRIVATE link)
   target_compile_definitions(sitl PRIVATE CFG_PATH=\"${CMAKE_SOURCE_DIR}/config/vehicle.cfg\"
                                           SIM_CFG_PATH=\"${CMAKE_SOURCE_DIR}/config/sim_sensors.cfg\"
                                           FLIGHT_PARAMS_PATH=\"${CMAKE_SOURCE_DIR}/config/flight_params.cfg\")
@@ -377,11 +378,11 @@ if(TARGET mavlink_link AND TARGET flight_viewer)
 endif()
 
 # ---- HITL: the board in the loop ----
-quad_test(test_hitl flight)
+quad_test(test_hitl flight mavlink_link)
 target_include_directories(test_hitl PRIVATE firmware)
 add_executable(hitl_fake_board tools/hitl_fake_board.cpp)
 target_include_directories(hitl_fake_board PRIVATE firmware)
-target_link_libraries(hitl_fake_board flight)
+target_link_libraries(hitl_fake_board mavlink_link)
 add_executable(hitl_fly tools/hitl_fly.cpp)
 target_include_directories(hitl_fly PRIVATE link)
 target_link_libraries(hitl_fly hal_sim flight)
@@ -391,3 +392,8 @@ if(TARGET flight_viewer)
 endif()
 
 quad_test(test_patterns)    # flight patterns and the simulation clock
+
+quad_test(test_batch2 hal_sim flight mavlink_link)   # mission actions, rally points, no-go shapes
+
+quad_test(test_batch3 hal_sim flight mavlink_link)   # KML, log compare, call-outs, calibration, the board as autopilot
+target_include_directories(test_batch3 PRIVATE firmware)

@@ -63,10 +63,14 @@ clean:
 .PHONY: all size flash clean
 
 # ---- HITL firmware:   make hitl    ->  build/hitl.bin      make hitl-flash (ST-Link) ----
-HITL_OBJS = build/startup.o build/hitl_main.o $(patsubst $(ROOT)/vehicle/quad/%.cpp,build/flight_%.o,$(FLIGHT))
+HITL_OBJS = build/startup.o build/hitl_main.o build/hitl_mav.o $(patsubst $(ROOT)/vehicle/quad/%.cpp,build/flight_%.o,$(FLIGHT))
 hitl: build/hitl.elf build/hitl.bin
+# the MAVLink side of the board (batch 3). FC_NO_FILES: the board cannot save parameters to a file.
+HITL_INC = -I$(ROOT)/link -isystem $(ROOT)/third_party/mavlink/common -DFC_NO_FILES -D_GNU_SOURCE
 build/hitl_main.o: hitl_main.cpp hitl_app.h h7_regs.h $(ROOT)/libs/hitl_proto.h | build
->$(CXX) $(CXXFLAGS) -c $< -o $@
+>$(CXX) $(CXXFLAGS) $(HITL_INC) -c $< -o $@
+build/hitl_mav.o: $(ROOT)/link/mav_vehicle.cpp | build
+>$(CXX) $(CXXFLAGS) $(HITL_INC) -Wno-address-of-packed-member -c $< -o $@
 build/hitl.elf: $(HITL_OBJS) build/linker.ld
 >$(CXX) $(HITL_OBJS) $(LDFLAGS) -lm -o $@
 build/hitl.bin: build/hitl.elf
@@ -74,3 +78,7 @@ build/hitl.bin: build/hitl.elf
 hitl-flash: build/hitl.elf
 >openocd -f interface/stlink.cfg -f target/stm32h7x.cfg -c "program build/hitl.elf verify reset exit"
 .PHONY: hitl hitl-flash
+
+# rebuild an object when a header it includes changes (without this, old objects can disagree about sizes)
+COMMON += -MMD -MP
+-include $(wildcard build/*.d)

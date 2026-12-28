@@ -39,6 +39,12 @@ public:
     void      write_motors(const MotorCommand& m) override { cmd_ = m; }
 
     QuadSim& sim() { return sim_; }
+    // Errors a cheap sensor has, added on top of the noise (to have something to calibrate). All zero / one = none.
+    struct Faults { Vec3 acc_off{0, 0, 0}, acc_scale{1, 1, 1}, gyro_off{0, 0, 0}, mag_off{0, 0, 0}; } faults;
+    // The bench: the drone is held in the hand. 0 = let go (it goes back to level first), 1 = hold this roll and pitch
+    // (radians), 2 = turn every way, for compass calibration. The physics stands still while it is held.
+    void bench(int what, double roll = 0, double pitch = 0);
+    bool on_bench() const { return bench_ != 0; }
     // How the simulated chip is turned on the frame. Default: not turned. read_imu() always returns BODY axes.
     void set_imu_mount(const ImuMount& m) { mount_ = m; }
     uint64_t period_us() const { return period_us_; }
@@ -58,5 +64,7 @@ private:
     std::optional<MagModel> mag_;       // only when built from a RunSetup
     MagSample    mag_sample_;
     std::optional<GpsModel> gps_;       // only after enable_gps()
+    void bench_tick(double dt, Vec3& rate, Vec3& acc);
+    int    bench_ = 0;  bool bench_leaving_ = false;  Quat bench_target_;  double bench_yaw_ = 0, bench_t_ = 0;
     GpsSample    gps_sample_;
 };

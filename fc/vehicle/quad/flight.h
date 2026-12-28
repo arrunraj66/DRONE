@@ -4,6 +4,7 @@
 #include "est.h"
 #include "height_ctrl.h"
 #include "height_est.h"
+#include "geofence.h"
 #include <initializer_list>
 #include "hal.h"
 #include "mag_heading.h"
@@ -25,6 +26,9 @@ struct Params {
     HeightParams    height;                 // the height-holding loops
     NavEstParams    nav;                    // position and speed from the GPS (piece 40)
     MagMount        mag_mount;              // how the compass chip sits on the drone, and its calibration (vehicle.cfg)
+    Vec3            acc_off{0, 0, 0};       // accelerometer calibration: corrected = (raw - off) * scale, m/s^2
+    Vec3            acc_scale{1, 1, 1};
+    Vec3            gyro_off{0, 0, 0};      // gyro calibration: corrected = raw - off, rad/s
     double          yaw_gain = 0.5;         // 1/s: how hard the compass pulls the heading estimate (0 = ignore the compass)
     PosParams       pos;                    // holding a spot / flying to one
     double          wp_radius = 2.0;        // m: a mission waypoint counts as reached when the drone is this close
@@ -57,6 +61,7 @@ public:
     //    Yaw is measured from where the drone was pointing when the estimator started (no compass yet).
     void set_attitude_target(double throttle, double roll, double pitch, double yaw) {
         throttle_ = throttle;  q_target_ = from_euler(roll, pitch, yaw);  attitude_mode_ = true;
+        if (!mission_running_ && std::fabs(yaw - yaw_cmd_) > 0.02) yaw_fixed_ = false;     // the pilot turned: forget the mission's heading
         roll_cmd_ = roll;  pitch_cmd_ = pitch;  yaw_cmd_ = yaw;
     }
 
@@ -66,11 +71,11 @@ public:
     enum class Mode { Stick, Hold, TakingOff, Landing, Landed };
 
     void arm()    { waiting_ = p_.idle_until_takeoff;  armed_ = true;  height_.reset(p_.hover_throttle);  user_reset(); }
-    void disarm() { armed_ = false;  mode_ = Mode::Stick;  pos_mode_ = PosMode::Off;  auto_hold_ = false;  mission_running_ = false; }
+    void disarm() { yaw_fixed_ = false;  armed_ = false;  mode_ = Mode::Stick;  pos_mode_ = PosMode::Off;  auto_hold_ = false;  mission_running_ = false; }
     bool armed() const { return armed_; }
     bool waiting() const { return armed_ && waiting_; }     // armed, still on the ground
 
-    void takeoff_to(double height_m) { arm();  waiting_ = false;  target_m_ = height_m;  mode_ = Mode::TakingOff;  auto_hold_ = true;  mission_running_ = false; }   // and stay over the spot, as soon as the GPS is up
+    void takeoff_to(double height_m) { arm();  yaw_fixed_ = false;  waiting_ = false;  target_m_ = height_m;  mode_ = Mode::TakingOff;  auto_hold_ = true;  mission_running_ = false; }   // and stay over the spot, as soon as the GPS is up
     void land()                      { mode_ = Mode::Landing;  landed_still_s_ = 0;  mission_running_ = false; }
     void hold_height(double height_m) { target_m_ = height_m;  mode_ = Mode::Hold;  mission_running_ = false; }
     void fly_by_stick()              { mode_ = Mode::Stick;  mission_running_ = false; }
@@ -83,10 +88,10 @@ public:
         pos_n_ = nav_.north_m();  pos_e_ = nav_.east_m();  pos_mode_ = PosMode::Hold;  pos_ctrl_.reset();  auto_hold_ = false;  mission_running_ = false;  return true;
     }
     bool go_to(double north_m, double east_m) {              // fly to a spot (metres north / east of the first GPS fix)
-        if (!nav_.ready()) return false;
+        if (!nav_.ready() || !path_clear(north_m, east_m)) return false;
         pos_n_ = north_m;  pos_e_ = east_m;  pos_mode_ = PosMode::GoTo;  pos_ctrl_.reset();  auto_hold_ = false;  mission_running_ = false;  return true;
     }
-    void free_position() { pos_mode_ = PosMode::Off;  auto_hold_ = false;  mission_running_ = false; }
+    void free_position() { yaw_fixed_ = false;  pos_mode_ = PosMode::Off;  auto_hold_ = false;  mission_running_ = false; }
     PosMode pos_mode() const { return pos_mode_; }
     bool   pos_active() const { return pos_mode_ != PosMode::Off && nav_.healthy(); }    // the drone is really flying by GPS right now
     bool   gps_ok() const { return nav_.healthy(); }
@@ -110,11 +115,19 @@ public:
     // (and lands there), and leaving the fence stops the drone where it is.
     void report_battery_pct(double pct) { batt_pct_ = pct; }    // -1 = unknown (then there is no battery failsafe)
     void report_link_age_s(double s)    { link_age_ = s; }      // -1 = the ground station has never been heard (then no link failsafe)
-    bool return_home() {                                        // fly back over the launch point, then land
-        if (!nav_.healthy()) return false;
-        if (!go_to(0, 0)) return false;
-        rtl_ = true;  return true;
-    }
+    bool return_home();                                         // fly to home or the nearest rally point, then land
+    void set_home(double north_m, double east_m) { home_n_ = north_m;  home_e_ = east_m; }
+    double home_north() const { return home_n_; }
+    double home_east() const { return home_e_; }
+
+    // ---- shapes to stay in or out of, rally points, the load release ----
+    bool set_fence(const GeoFence& f) { if (mission_running_) return false;  fence_ = f;  local_stale_ = true;  zone_out_ = false;  return true; }
+    bool set_rally(const RallyList& r) { if (mission_running_) return false;  rally_ = r;  return true; }
+    const GeoFence& fence() const { return fence_; }
+    const RallyList& rally() const { return rally_; }
+    bool path_clear(double north_m, double east_m);             // may it fly there in a straight line from here?
+    void release() { ++release_serial_; }                       // the servo or gripper: whoever owns the hardware watches the count
+    long release_serial() const { return release_serial_; }
     bool returning_home() const { return rtl_; }
 
     // ---- missions (piece 41): fly the list of waypoints one after the other ----
@@ -171,7 +184,7 @@ public:
     bool motors_limited() const { return limited_; }       // true if the last push was too big and was cut back
     // Live tuning, used by the ground station. Gains take effect at once. A new hover_throttle is used from the next arm.
     const Params& params() const { return p_; }
-    void set_params(const Params& p) { p_ = p;  rate_.set_params(p.rate);  att_.set_params(p.att);  height_.set_params(p.height);  nav_.set_params(p.nav);  pos_ctrl_.set_params(p.pos); }
+    void set_params(const Params& p) { p_ = p;  rate_.set_params(p.rate);  att_.set_params(p.att);  height_.set_params(p.height);  nav_.set_params(p.nav);  pos_ctrl_.set_params(p.pos);  mag_.set_mount(p.mag_mount); }
 private:
     Params             p_;
     AttitudeEstimator  est_;
@@ -193,6 +206,13 @@ private:
     bool               waiting_ = false;
     double             pos_n_ = 0, pos_e_ = 0, roll_cmd_ = 0, pitch_cmd_ = 0, yaw_cmd_ = 0;
     void run_mission(double dt);
+    void refresh_fence();                                    // the shapes in metres, once there is a map
+    void fence_step();
+    GeoFence fence_;  LocalFence local_;  RallyList rally_;
+    bool local_stale_ = false, zone_out_ = false, yaw_fixed_ = false;
+    double safe_n_ = 0, safe_e_ = 0, home_n_ = 0, home_e_ = 0, rtl_n_ = 0, rtl_e_ = 0, yaw_mission_ = 0, speed_mission_ = 0;
+    uint8_t jumped_[MISSION_MAX] = {};
+    long release_serial_ = 0;
     bool imu_ok_ = false;
     uint64_t imu_us_ = 0;                                    // time of the newest IMU sample, armed or not
     double gyro_mag_ = 0, yaw_err_ = 0, gps_lost_s_ = 0;

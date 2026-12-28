@@ -1,5 +1,6 @@
 // setup_page.h: the SETUP page of the ground station (piece M7): the "before you fly" checklist, the six safety numbers with a sentence that says what
-// each one does, and a "sit still" test of the attitude estimate. Calibration and the radio need the real board: the page says so.
+// each one does, and a "sit still" test of the attitude estimate. The calibration wizards are in calib_tab.h, the voice settings below.
+// The radio needs the real board: the page says so.
 #pragma once
 #include <cfloat>
 #include <cmath>
@@ -10,12 +11,15 @@
 #include "mav_gcs.h"
 #include "gcs_shell.h"
 #include "sensor_panel.h"
+#include "calib_tab.h"
+#include "voice.h"
 
 namespace setupui {
 
 struct State {
     preflight::StillTest still;
     sensorui::State sens;                                 // the graphs of the Sensors tab
+    calibui::State cal;                                   // the calibration wizards
     std::string active;  float live = 0;                  // the failsafe slider being dragged
 };
 
@@ -92,20 +96,38 @@ inline void still_tab(State& st, const VehicleState& s, bool ok, double now) {
     const std::string vd = st.still.verdict();
     ImGui::TextColored(st.still.done() ? (st.still.passed() ? gui::col().green : gui::col().red) : gui::col().text, "%s", vd.c_str());
     ImGui::Separator();
-    ImGui::TextColored(gui::col().amber, "CALIBRATION AND RADIO: NEED THE REAL BOARD");
-    ImGui::TextWrapped("Accelerometer and compass calibration measure the real sensor in six positions or while turning the whole drone; the simulator's sensors "
-                       "are perfect, so there is nothing to calibrate. The same goes for the radio sticks: the simulator has none. "
-                       "These buttons come with the HITL piece, when real sensors are connected.");
+    ImGui::TextColored(gui::col().amber, "RADIO: NEEDS THE REAL BOARD");
+    ImGui::TextWrapped("Radio stick calibration needs a real radio receiver; the simulator has none. Sensor calibration is on the Calibrate tab.");
     ImGui::TextWrapped("Flight modes: this drone has no mode switch to configure. Its modes are chosen by commands on the DATA and PLAN pages "
                        "(stick, hold height, take off, land, go to, mission, return home).");
 }
 
-inline void setup_page(State& st, GcsLink& link, const VehicleState& s, bool ok, double now) {
+inline void voice_tab(voice::Speaker& v) {
+    ImGui::Checkbox("speak out loud", &v.on);
+    if (v.program.empty()) ImGui::TextColored(gui::col().amber, "no speech program found. In a terminal: sudo apt install speech-dispatcher espeak-ng   then start gcs again");
+    else ImGui::TextDisabled("speaking with %s", v.program.c_str());
+    ImGui::Separator();
+    ImGui::Checkbox("armed, take-off, landing, link", &v.opt.state);
+    ImGui::Checkbox("height, every step", &v.opt.height);
+    ImGui::SameLine();  ImGui::SetNextItemWidth(140);  ImGui::SliderFloat("##every", &v.opt.every_m, 5, 50, "%.0f m");
+    ImGui::Checkbox("battery low and critical", &v.opt.battery);
+    ImGui::Checkbox("waypoints, warnings and failsafes", &v.opt.messages);
+    ImGui::BeginDisabled(!v.on || v.program.empty());
+    if (ImGui::Button("Say a test sentence")) v.add({"ground station voice test", true});
+    ImGui::EndDisabled();
+    ImGui::Separator();
+    ImGui::TextDisabled("last call-outs (listed even when speaking is off):");
+    for (const std::string& t : v.history) ImGui::BulletText("%s", t.c_str());
+}
+
+inline void setup_page(State& st, GcsLink& link, const VehicleState& s, voice::Speaker& speaker, bool ok, double now) {
     gcsui::place("Setup", 0.0f, 0.0f, 0.62f, 1.0f);
     if (ImGui::BeginTabBar("##setup")) {
         if (ImGui::BeginTabItem("Before you fly")) { ImGui::BeginChild("##c");  checklist_tab(link, s, ok);  ImGui::EndChild();  ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Failsafes")) { ImGui::BeginChild("##f");  failsafe_tab(st, link, ok);  ImGui::EndChild();  ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Sensors")) { ImGui::BeginChild("##s");  sensorui::panel(st.sens, link, ok, (uint64_t)(now * 1e6), now);  ImGui::EndChild();  ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Calibrate")) { ImGui::BeginChild("##cal");  calibui::tab(st.cal, link, s, ok, now);  ImGui::EndChild();  ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Voice")) { ImGui::BeginChild("##voice");  voice_tab(speaker);  ImGui::EndChild();  ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Sit still")) { ImGui::BeginChild("##still");  still_tab(st, s, ok, now);  ImGui::EndChild();  ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }

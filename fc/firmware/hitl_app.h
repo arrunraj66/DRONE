@@ -5,23 +5,48 @@
 #include "flight.h"
 #include "hal.h"
 #include "hitl_proto.h"
+#include "mav_vehicle.h"
+
+// The board's MAVLink "radio": bytes that came in frames from the PC, and bytes waiting to go back. Fixed size.
+class BoardWire : public Transport {
+public:
+    void send(const uint8_t* d, size_t n) override { if (n <= sizeof tx_ - tx_n_) for (size_t i = 0; i < n; ++i) tx_[(tx_at_ + tx_n_++) % sizeof tx_] = d[i]; }   // no room: the whole message is dropped
+    size_t recv(uint8_t* b, size_t cap) override { size_t k = 0;  while (k < cap && rx_n_) { b[k++] = rx_[rx_at_];  rx_at_ = (rx_at_ + 1) % sizeof rx_;  --rx_n_; }  return k; }
+    void put(const uint8_t* d, size_t n) { for (size_t i = 0; i < n && rx_n_ < sizeof rx_; ++i) rx_[(rx_at_ + rx_n_++) % sizeof rx_] = d[i]; }
+    size_t take(uint8_t* b, size_t cap) { size_t k = 0;  while (k < cap && tx_n_) { b[k++] = tx_[tx_at_];  tx_at_ = (tx_at_ + 1) % sizeof tx_;  --tx_n_; }  return k; }
+    void clear() { tx_n_ = rx_n_ = tx_at_ = rx_at_ = 0; }
+private:
+    uint8_t tx_[4096], rx_[1024];  size_t tx_n_ = 0, tx_at_ = 0, rx_n_ = 0, rx_at_ = 0;
+};
 
 class HitlApp : public Hal {
 public:
     uint32_t (*cycles)() = nullptr;                      // optional: the processor's cycle counter
 
-    // Feed one received byte. Returns the number of reply bytes written to out (hitl::MAX_WIRE), or 0.
+    static constexpr size_t OUT_MAX = 2 * hitl::MAX_WIRE, MAV_PER_TICK = 48, MAV_PER_ASK = 160;
+
+    // Feed one received byte. Returns the number of reply bytes written to out (OUT_MAX), or 0.
     size_t feed(uint8_t byte, uint8_t* out) {
         if (!dec_.feed(byte)) return 0;
         hitl::ActMsg a{};
         if (dec_.type == hitl::CFG && dec_.len == sizeof cfg_) {
             memcpy(&cfg_, dec_.payload(), sizeof cfg_);  have_cfg_ = true;  rebuild();
+        } else if (dec_.type == hitl::MAV_UP && mav_) {          // ground station bytes: keep them for the next flight step
+            wire_.put(dec_.payload(), dec_.len);
+            return send_mav(MAV_PER_ASK, out, true);             // always answered, so the PC knows it can send on
         } else if (dec_.type == hitl::SENSORS && dec_.len == sizeof(hitl::SensorMsg) && have_cfg_) {
             hitl::SensorMsg m;  memcpy(&m, dec_.payload(), sizeof m);
             if (m.t_us <= t_us_) rebuild();              // the simulator was restarted
-            take(m);  command(m);
+            take(m);
+            if (mav_) f_->set_attitude_target(0, 0, 0, 0);       // level: the orders come over MAVLink
+            else command(m);
             const uint32_t c0 = cycles ? cycles() : 0;
             f_->step(*this);
+            if (mav_) {
+                LinkExtras x;  x.lat_deg = m.lat;  x.lon_deg = m.lon;  x.alt_msl_m = m.alt;  x.vel_ned = {m.vel[0], m.vel[1], m.vel[2]};
+                x.volts = m.volts;  x.amps = m.amps;  x.remaining_pct = m.batt_pct;
+                mav_->service(*f_, *this, x);
+            }
             a.cycles = cycles ? cycles() - c0 : 0;
             a.t_us = m.t_us;
         } else return 0;
@@ -29,7 +54,8 @@ public:
         const Euler e = to_euler(f_->attitude());
         a.roll = (float)e.roll;  a.pitch = (float)e.pitch;  a.yaw = (float)e.yaw;  a.height = (float)f_->height_m();
         a.armed = f_->armed();  a.waiting = f_->waiting();  a.mode = (uint8_t)f_->mode();  a.bad = dec_.bad;
-        return hitl::encode(hitl::ACT, dec_.seq, &a, sizeof a, out);
+        const size_t extra = mav_ ? send_mav(MAV_PER_TICK, out, false) : 0;      // telemetry first, the answer last
+        return extra + hitl::encode(hitl::ACT, dec_.seq, &a, sizeof a, out + extra);
     }
     void link_lost() { if (f_) rebuild(); }              // no data: forget everything, disarmed
     bool armed() const { return f_ && f_->armed(); }
@@ -42,6 +68,11 @@ public:
     void       write_motors(const MotorCommand& m) override { motors_ = m; }
 
 private:
+    size_t send_mav(size_t most, uint8_t* out, bool even_if_empty) {
+        uint8_t chunk[MAV_PER_ASK];
+        const size_t n = wire_.take(chunk, most);
+        return n || even_if_empty ? hitl::encode(hitl::MAV_DOWN, dec_.seq, chunk, n, out) : 0;
+    }
     void rebuild() {
         Params p;
         p.hover_throttle = cfg_.hover;  p.takeoff_climb = cfg_.climb;
@@ -49,8 +80,11 @@ private:
         p.mag_mount.q_body_from_sensor = {cfg_.mag_q[0], cfg_.mag_q[1], cfg_.mag_q[2], cfg_.mag_q[3]};
         p.mag_mount.offset = {cfg_.mag_off[0], cfg_.mag_off[1], cfg_.mag_off[2]};
         p.est.tilt_gain = 0;  p.est.bias_gain = 0;       // the same as the viewer
-        p.start_armed = false;  p.idle_until_takeoff = true;
+        p.start_armed = false;  p.idle_until_takeoff = !cfg_.autopilot;      // as an autopilot: the same as sitl
         f_ = new (mem_) Flight(p);
+        if (mav_) { mav_->~MavVehicle();  mav_ = nullptr; }
+        wire_.clear();
+        if (cfg_.autopilot) mav_ = new (mav_mem_) MavVehicle(wire_, 1, "");
         t_us_ = 0;  imu_ = ImuSample{};  baro_ = BaroSample{};  mag_ = MagSample{};  gps_ = GpsSample{};  motors_ = MotorCommand{};
         armed_ = waiting_ = false;  group_ = 0;  target_ = 0;
     }
@@ -84,6 +118,8 @@ private:
     }
     alignas(Flight) unsigned char mem_[sizeof(Flight)];
     Flight* f_ = nullptr;
+    alignas(MavVehicle) unsigned char mav_mem_[sizeof(MavVehicle)];
+    MavVehicle* mav_ = nullptr;  BoardWire wire_;
     hitl::Decoder dec_;  hitl::CfgMsg cfg_{};  bool have_cfg_ = false;
     uint64_t t_us_ = 0;  ImuSample imu_;  BaroSample baro_;  MagSample mag_;  GpsSample gps_;  MotorCommand motors_;
     bool armed_ = false, waiting_ = false;  int group_ = 0;  float target_ = 0;

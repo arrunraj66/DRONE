@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#ifndef FC_NO_FILES                  // the board has no files: it leaves out saving and loading
 #include <fstream>
+#endif
 #include <string>
 #include "flight.h"
 
@@ -47,6 +49,19 @@ inline const ParamDef* param_table(int& count) {
         {"FENCE_RADIUS", [](Params& p) { return &p.fence_radius;        }, 0, 5000},
         {"FENCE_ALT",   [](Params& p) { return &p.fence_alt;            }, 0, 500},
         {"HOVER_THR",   [](Params& p) { return &p.hover_throttle;       }, 0.05, 0.95},
+        // sensor calibration (batch 3): set by the Calibrate tab of the ground station
+        {"INS_ACC_OFF_X", [](Params& p) { return &p.acc_off.x; }, -3, 3},
+        {"INS_ACC_OFF_Y", [](Params& p) { return &p.acc_off.y; }, -3, 3},
+        {"INS_ACC_OFF_Z", [](Params& p) { return &p.acc_off.z; }, -3, 3},
+        {"INS_ACC_SCL_X", [](Params& p) { return &p.acc_scale.x; }, 0.8, 1.2},
+        {"INS_ACC_SCL_Y", [](Params& p) { return &p.acc_scale.y; }, 0.8, 1.2},
+        {"INS_ACC_SCL_Z", [](Params& p) { return &p.acc_scale.z; }, 0.8, 1.2},
+        {"INS_GYR_OFF_X", [](Params& p) { return &p.gyro_off.x; }, -0.2, 0.2},
+        {"INS_GYR_OFF_Y", [](Params& p) { return &p.gyro_off.y; }, -0.2, 0.2},
+        {"INS_GYR_OFF_Z", [](Params& p) { return &p.gyro_off.z; }, -0.2, 0.2},
+        {"MAG_OFS_X", [](Params& p) { return &p.mag_mount.offset.x; }, -200, 200},
+        {"MAG_OFS_Y", [](Params& p) { return &p.mag_mount.offset.y; }, -200, 200},
+        {"MAG_OFS_Z", [](Params& p) { return &p.mag_mount.offset.z; }, -200, 200},
     };
     count = (int)(sizeof T / sizeof T[0]);
     return T;
@@ -59,6 +74,9 @@ inline int param_find(const char* name) {                 // index of a name, or
 // MAVLink carries a number as a 32-bit float, so the drone keeps exactly what it sent: no value ever differs by a rounding step.
 inline double param_round(double v) { return (double)(float)v; }
 
+#ifdef FC_NO_FILES
+inline bool params_save(const Params&, const std::string&) { return false; }
+#else
 // Saved as plain "NAME = value" lines in config/flight_params.cfg, next to your other config files.
 // HOVER_THR is deliberately NOT saved: it is worked out from vehicle.cfg at every start, and a stale saved copy
 // would silently override it the day you change the drone's mass. It can still be changed live.
@@ -91,3 +109,4 @@ inline int params_load(Params& p, const std::string& path) {
     }
     return applied;
 }
+#endif  // FC_NO_FILES

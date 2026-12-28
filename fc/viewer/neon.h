@@ -9,6 +9,9 @@
 
 namespace neon {
 
+struct Rgb { float r = 0.10f, g = 0.80f, b = 0.95f; };      // the colour of the grid and the beacon: the interface accent sets it
+inline Rgb& tint() { static Rgb t;  return t; }
+
 inline void sky() {                                      // a flat gradient behind everything, drawn like dm::draw_sky()
     glDisable(GL_DEPTH_TEST);  glDisable(GL_LIGHTING);
     glMatrixMode(GL_PROJECTION);  glPushMatrix();  glLoadIdentity();
@@ -38,15 +41,15 @@ inline void grid(float cx, float cz, float radius = 45.0f) {
         for (int i = i0x; i <= i1x; ++i) {
             if ((i % 5 == 0) != (pass == 1)) continue;
             for (float z = (float)i0z; z < (float)i1z; z += 2) {
-                glColor4f(0.10f, 0.80f, 0.95f, base * fade((float)i, z));      glVertex3f((float)i, 0, z);
-                glColor4f(0.10f, 0.80f, 0.95f, base * fade((float)i, z + 2));  glVertex3f((float)i, 0, z + 2);
+                glColor4f(tint().r, tint().g, tint().b, base * fade((float)i, z));      glVertex3f((float)i, 0, z);
+                glColor4f(tint().r, tint().g, tint().b, base * fade((float)i, z + 2));  glVertex3f((float)i, 0, z + 2);
             }
         }
         for (int j = i0z; j <= i1z; ++j) {
             if ((j % 5 == 0) != (pass == 1)) continue;
             for (float x = (float)i0x; x < (float)i1x; x += 2) {
-                glColor4f(0.10f, 0.80f, 0.95f, base * fade(x, (float)j));      glVertex3f(x, 0, (float)j);
-                glColor4f(0.10f, 0.80f, 0.95f, base * fade(x + 2, (float)j));  glVertex3f(x + 2, 0, (float)j);
+                glColor4f(tint().r, tint().g, tint().b, base * fade(x, (float)j));      glVertex3f(x, 0, (float)j);
+                glColor4f(tint().r, tint().g, tint().b, base * fade(x + 2, (float)j));  glVertex3f(x + 2, 0, (float)j);
             }
         }
         glEnd();
@@ -77,7 +80,7 @@ inline void beacon(Vec3 pos_ned, double t) {
     const GlPoint g = ned_to_gl(pos_ned);
     const float h = std::max(0.0f, g.y);
     const bool low = h < 0.6f;
-    const float cr = low ? 1.0f : 0.25f, cg = low ? 0.71f : 0.95f, cb = low ? 0.20f : 1.0f;
+    const float cr = low ? 1.0f : tint().r, cg = low ? 0.71f : tint().g, cb = low ? 0.20f : tint().b;
     glDisable(GL_LIGHTING);  glEnable(GL_BLEND);  glBlendFunc(GL_SRC_ALPHA, GL_ONE);  glDepthMask(GL_FALSE);
     glEnable(GL_LINE_SMOOTH);
     glLineWidth(1.5f);

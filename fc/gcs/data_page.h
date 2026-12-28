@@ -10,6 +10,7 @@
 #include <vector>
 #include "gcs_shell.h"
 #include "instruments.h"
+#include "geo.h"
 
 namespace dataui {
 
@@ -33,6 +34,8 @@ struct State {
     float takeoff_h = 5.0f;  bool force = false;  float goto_n = 20.0f, goto_e = 0.0f;
     int pick[2][2] = {{0, 1}, {3, 4}};            // graph 0 and 1: which two signals (index into signals())
     int secs_i = 1;                               // 0: 10 s, 1: 30 s, 2: 60 s
+    float click_n = 0, click_e = 0;               // the map tab: where the right click was
+    bool home_moved = false;  float home_n = 0, home_e = 0;
 };
 
 inline void signal_combo(const char* id, int& sel, float w) {
@@ -77,6 +80,34 @@ inline void quick_tile(const char* label, const char* value, float scale, ImU32 
     ImGui::SetWindowFontScale(scale);
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(col), "%s", value);
     ImGui::SetWindowFontScale(1.0f);
+}
+
+// a small map: the start, home, the drone and its track. Right click: fly there, or make it home.
+inline void map_tab(State& st, GcsLink& link, const VehicleState& s, const History& hist, bool ok) {
+    double npd = 1, epd = 1, dn = 0, de = 0;
+    if (s.have_home) { geo::metres_per_degree(s.home_lat_deg, npd, epd);  dn = (s.lat_deg - s.home_lat_deg) * npd;  de = (s.lon_deg - s.home_lon_deg) * epd; }
+    if (ImPlot::BeginPlot("##datamap", ImVec2(-1, -1), ImPlotFlags_Equal | ImPlotFlags_NoMenus | ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText)) {
+        ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoHighlight, ImPlotAxisFlags_NoHighlight);
+        ImPlot::SetupAxisLimits(ImAxis_X1, -40, 40, ImGuiCond_Once);  ImPlot::SetupAxisLimits(ImAxis_Y1, -40, 40, ImGuiCond_Once);
+        if (!hist.t.empty()) ImPlot::PlotLine("track", hist.pe.data(), hist.pn.data(), (int)hist.t.size());
+        const double zero = 0, hx = st.home_moved ? st.home_e : 0, hy = st.home_moved ? st.home_n : 0;
+        ImPlot::PlotScatter("start", &zero, &zero, 1, ImPlotSpec(ImPlotProp_Marker, ImPlotMarker_Square, ImPlotProp_MarkerSize, 5.0f));
+        ImPlot::PlotText("home", hx, hy, ImVec2(0, 14));
+        ImPlot::PlotScatter("home", &hx, &hy, 1, ImPlotSpec(ImPlotProp_Marker, ImPlotMarker_Up, ImPlotProp_MarkerSize, 7.0f));
+        if (s.have_home) ImPlot::PlotScatter("drone", &de, &dn, 1, ImPlotSpec(ImPlotProp_Marker, ImPlotMarker_Diamond, ImPlotProp_MarkerSize, 9.0f));
+        if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(1) && ok && s.have_home) {
+            const ImPlotPoint m = ImPlot::GetPlotMousePos();
+            st.click_n = (float)m.y;  st.click_e = (float)m.x;  ImGui::OpenPopup("##here");
+        }
+        if (ImGui::BeginPopup("##here")) {
+            ImGui::TextDisabled("north %.0f  east %.0f", st.click_n, st.click_e);
+            const double lat = s.home_lat_deg + st.click_n / npd, lon = s.home_lon_deg + st.click_e / epd;
+            if (ImGui::Selectable("Fly here")) link.go_to(lat, lon);
+            if (ImGui::Selectable("Set home here")) { link.set_home(lat, lon);  st.home_moved = true;  st.home_n = st.click_n;  st.home_e = st.click_e; }
+            ImGui::EndPopup();
+        }
+        ImPlot::EndPlot();
+    }
 }
 
 inline void data_page(State& st, GcsLink& link, const VehicleState& s, const History& hist, bool ok, double now) {
@@ -136,10 +167,13 @@ inline void data_page(State& st, GcsLink& link, const VehicleState& s, const His
         if (ImGui::Button("Take off", ImVec2(half, 34))) link.takeoff(st.takeoff_h);
         ImGui::SameLine();
         if (ImGui::Button("Land", ImVec2(half, 34))) link.land();
-        if (ImGui::Button("Hold position", ImVec2(full, 30))) link.hold_position();
+        if (ImGui::Button("Hold position", ImVec2(half, 30))) link.hold_position();
+        ImGui::SameLine();  if (ImGui::Button("Return home", ImVec2(half, 30))) link.return_home();
         ImGui::SetNextItemWidth(std::max(80.0f, half));  ImGui::InputFloat("north m", &st.goto_n, 1.0f, 10.0f, "%.0f");
         ImGui::SetNextItemWidth(std::max(80.0f, half));  ImGui::InputFloat("east m", &st.goto_e, 1.0f, 10.0f, "%.0f");
-        if (ImGui::Button("Fly to that spot", ImVec2(full, 30)) && s.have_home) {
+        if (ImGui::Button("Release load", ImVec2(half, 30))) link.release_load();
+        ImGui::SameLine();
+        if (ImGui::Button("Fly to that spot", ImVec2(half, 30)) && s.have_home) {
             // (0, 0) is the drone's own start; the command carries a latitude and longitude, like every MAVLink ground station
             double npd, epd;  geo::metres_per_degree(s.home_lat_deg, npd, epd);
             link.go_to(s.home_lat_deg + st.goto_n / npd, s.home_lon_deg + st.goto_e / epd);
@@ -154,10 +188,17 @@ inline void data_page(State& st, GcsLink& link, const VehicleState& s, const His
     ImGui::End();
 
     // ---------------- messages ----------------
-    gcsui::place("Messages", 0.72f, qf, 1.0f, mid);
-    {
-        for (auto& l : link.log()) ImGui::TextWrapped("%s", l.c_str());
-        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 5) ImGui::SetScrollHereY(1.0f);
+    gcsui::place("Map and messages", 0.72f, qf, 1.0f, mid);
+    if (ImGui::BeginTabBar("##mm")) {
+        if (ImGui::BeginTabItem("Map")) { map_tab(st, link, s, hist, ok);  ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Messages")) {
+            ImGui::BeginChild("##log");
+            for (auto& l : link.log()) ImGui::TextWrapped("%s", l.c_str());
+            if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 5) ImGui::SetScrollHereY(1.0f);
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
     ImGui::End();
 

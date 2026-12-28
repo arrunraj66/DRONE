@@ -19,6 +19,7 @@
 #include "plan_airspace.h"
 #include "airspace_layer.h"
 #include "pattern_panel.h"
+#include "kml.h"
 
 namespace planui {
 
@@ -75,7 +76,7 @@ inline void load_file(State& st, const VehicleState& s) {
     bool known;  const geo::Origin o = drone_origin(s, known);
     const plan::ImportResult r = plan::import_wpl(ss.str(), o, known);
     if (!r.ok) { st.msg = r.error;  return; }
-    st.plan.pts = r.plan.pts;  st.plan.land_at_end = r.plan.land_at_end;  st.sel = -1;  st.fit = true;
+    st.plan.pts = r.plan.pts;  st.plan.land_at_end = r.plan.land_at_end;  st.plan.repeat = r.plan.repeat;  st.sel = -1;  st.fit = true;
     st.msg = "loaded " + std::to_string(st.plan.items()) + " items";
     for (size_t i = 0; i < r.notes.size() && i < 3; ++i) st.msg += "; " + r.notes[i];
     if (r.notes.size() > 3) st.msg += "; ...";
@@ -83,13 +84,21 @@ inline void load_file(State& st, const VehicleState& s) {
 
 inline void send_plan(GcsLink& link, const VehicleState& s, const plan::Plan& p) {
     double npd, epd;  geo::metres_per_degree(s.home_lat_deg, npd, epd);
-    std::vector<Waypoint> out;
-    for (const plan::Point& q : p.pts) {
-        Waypoint wp;  wp.lat_deg = s.home_lat_deg + q.n / npd;  wp.lon_deg = s.home_lon_deg + q.e / epd;
-        wp.height_m = std::clamp(q.h, 0.5f, 100.0f);  wp.hold_s = std::max(0.0f, q.hold);  out.push_back(wp);
-    }
-    if (p.land_at_end && !out.empty()) { Waypoint wp = out.back();  wp.land = true;  wp.hold_s = 0;  out.push_back(wp); }
+    std::vector<Waypoint> out = plan::expand(p);                      // places are still metres: make them degrees
+    for (Waypoint& w : out) if (w.cmd == DoCmd::None) { w.lat_deg = s.home_lat_deg + w.lat_deg / npd;  w.lon_deg = s.home_lon_deg + w.lon_deg / epd; }
+    GeoFence f;
+    auto shape = [&](bool keep_out, const std::vector<float>& n, const std::vector<float>& e) {
+        if (n.size() < 3 || f.nzones >= FENCE_ZONES_MAX || f.npts + (int)n.size() > FENCE_PTS_MAX) return;
+        f.zone[f.nzones++] = FenceZone{keep_out, f.npts, (int)n.size()};
+        for (size_t i = 0; i < n.size(); ++i) { f.lat[f.npts] = s.home_lat_deg + n[i] / npd;  f.lon[f.npts] = s.home_lon_deg + e[i] / epd;  ++f.npts; }
+    };
+    shape(false, p.fence.poly_n, p.fence.poly_e);
+    for (const plan::Shape& z : p.fence.nogo) shape(true, z.n, z.e);
+    RallyList r;
+    for (const plan::Spot& q : p.rally) if (r.n < RALLY_MAX) { r.lat[r.n] = s.home_lat_deg + q.n / npd;  r.lon[r.n] = s.home_lon_deg + q.e / epd;  ++r.n; }
     link.upload_mission(out);
+    link.upload_fence(f);                                             // empty ones clear what the drone had
+    link.upload_rally(r);
 }
 
 inline int nearest_corner(const plan::Fence& f, float n, float e, float reach) {
@@ -107,6 +116,7 @@ inline float mid_share() { const float m = map_share();  return m + (1.0f - m) *
 inline void map_panel(State& st, const VehicleState& s, const History& hist, const std::vector<plan::Issue>& issues) {
     const gui::Colours& k = gui::col();
     gcsui::place("Map", 0.0f, 0.0f, map_share(), 1.0f);
+    plan::Fence& pf = st.plan.fence;
     ImGui::TextUnformatted("a click on the map adds:");  ImGui::SameLine();
     ImGui::RadioButton("a point", &st.tool, 0);  ImGui::SameLine();
     ImGui::RadioButton("a fence corner", &st.tool, 1);  ImGui::SameLine();
@@ -116,6 +126,9 @@ inline void map_panel(State& st, const VehicleState& s, const History& hist, con
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("read %s again.  %s", st.world.path.c_str(), st.world.msg.c_str());
     ImGui::RadioButton("a shape corner", &st.tool, 2);  ImGui::SameLine();
     if (ImGui::Button("patterns...")) { st.pat.open = !st.pat.open;  st.tool = st.pat.open ? 2 : 0; }
+    ImGui::RadioButton("a no-go corner", &st.tool, 3);  ImGui::SameLine();
+    ImGui::RadioButton("a rally point", &st.tool, 4);  ImGui::SameLine();
+    if (ImGui::Button("next area") && !pf.nogo.empty() && !pf.nogo.back().n.empty()) pf.nogo.push_back({});
     tileui::toolbar(st.tiles);
     terrainui::toolbar(st.ground);
     airui::toolbar(st.airports);
@@ -123,12 +136,13 @@ inline void map_panel(State& st, const VehicleState& s, const History& hist, con
     if (s.have_home) to_map(s, s.lat_deg, s.lon_deg, dn, de);
     const bool tgt = s.have_home && s.have_target && s.custom_mode >> 8;
     if (tgt) to_map(s, s.target_lat_deg, s.target_lon_deg, tn, te);
-    plan::Fence& pf = st.plan.fence;
     double span = 15.0;                                                    // what the view must hold (never closer than 15 m across)
     auto grow = [&](double n, double e) { span = std::max({span, std::fabs(n) * 1.3, std::fabs(e) * 1.3}); };
     grow(dn, de);  if (tgt) grow(tn, te);
     for (const plan::Point& q : st.plan.pts) grow(q.n, q.e);
     for (size_t i = 0; i < pf.poly_n.size(); ++i) grow(pf.poly_n[i], pf.poly_e[i]);
+    for (const plan::Shape& z : pf.nogo) for (size_t i = 0; i < z.n.size(); ++i) grow(z.n[i], z.e[i]);
+    for (const plan::Spot& q : st.plan.rally) grow(q.n, q.e);
     if (pf.circle_on) span = std::max(span, pf.radius * 1.15);
     if (st.world.loaded && st.world.show) {                                // the view holds the whole simulated world too
         for (const Box& b : st.world.w.solid.boxes) { grow(b.n0, b.e0);  grow(b.n1, b.e1); }
@@ -158,6 +172,22 @@ inline void map_panel(State& st, const VehicleState& s, const History& hist, con
             ImPlot::PlotLine("##fence_p", px.data(), py.data(), (int)px.size(), ImPlotSpec(ImPlotProp_LineColor, fence_c, ImPlotProp_LineWeight, 1.5f));
         }
         patui::draw(st.pat);
+        for (size_t z = 0; z < pf.nogo.size(); ++z) {                      // no-go areas, filled in outline
+            const plan::Shape& a = pf.nogo[z];
+            if (a.n.empty()) continue;
+            std::vector<double> x, y;
+            for (size_t i = 0; i < a.n.size(); ++i) { x.push_back(a.e[i]);  y.push_back(a.n[i]); }
+            if (a.n.size() >= 3) { x.push_back(a.e[0]);  y.push_back(a.n[0]); }
+            char id[24];  std::snprintf(id, sizeof id, "##nogo%d", (int)z);
+            ImPlot::PlotLine(id, x.data(), y.data(), (int)x.size(), ImPlotSpec(ImPlotProp_LineColor, ImVec4(1.0f, 0.2f, 0.9f, 1.0f), ImPlotProp_LineWeight, 2.5f));
+            ImPlot::PlotScatter(id, x.data(), y.data(), (int)a.n.size(), ImPlotSpec(ImPlotProp_Marker, ImPlotMarker_Circle, ImPlotProp_MarkerSize, 4.0f));
+            ImPlot::PlotText("no-go", a.e[0], a.n[0], ImVec2(0, -12));
+        }
+        for (const plan::Spot& q : st.plan.rally) {
+            const double x = q.e, y = q.n;
+            ImPlot::PlotScatter("##rally", &x, &y, 1, ImPlotSpec(ImPlotProp_Marker, ImPlotMarker_Up, ImPlotProp_MarkerSize, 9.0f));
+            ImPlot::PlotText("rally", x, y, ImVec2(0, 14));
+        }
         const double zx = 0, zy = 0;
         if (!hist.t.empty()) ImPlot::PlotLine("track", hist.pe.data(), hist.pn.data(), (int)hist.t.size());
         ImPlot::PlotScatter("start", &zx, &zy, 1, ImPlotSpec(ImPlotProp_Marker, ImPlotMarker_Square, ImPlotProp_MarkerSize, 8.0f));
@@ -201,12 +231,20 @@ inline void map_panel(State& st, const VehicleState& s, const History& hist, con
                         st.plan.pts.insert(st.plan.pts.begin() + at, q);  st.sel = at;
                     }
                 } else if (st.tool == 1) { pf.poly_n.push_back(mn);  pf.poly_e.push_back(me); }
-                else { st.pat.sn.push_back(mn);  st.pat.se.push_back(me); }
+                else if (st.tool == 2) { st.pat.sn.push_back(mn);  st.pat.se.push_back(me); }
+                else if (st.tool == 3) { if (pf.nogo.empty()) pf.nogo.push_back({});  pf.nogo.back().n.push_back(mn);  pf.nogo.back().e.push_back(me); }
+                else st.plan.rally.push_back({mn, me});
             }
         }
         if (over && ImGui::IsMouseClicked(1)) {                             // a right click removes the point under the mouse
             if (st.tool == 0) { const int i = plan::nearest_point(st.plan, mn, me, reach);  if (i >= 0) { st.plan.pts.erase(st.plan.pts.begin() + i);  st.sel = -1; } }
             else if (st.tool == 2) patui::remove_near(st.pat, mn, me, reach);
+            else if (st.tool == 3) {
+                for (plan::Shape& a : pf.nogo) for (size_t i = 0; i < a.n.size(); ++i)
+                    if (std::hypot(a.n[i] - mn, a.e[i] - me) <= reach) { a.n.erase(a.n.begin() + i);  a.e.erase(a.e.begin() + i);  break; }
+            } else if (st.tool == 4) {
+                for (size_t i = 0; i < st.plan.rally.size(); ++i) if (std::hypot(st.plan.rally[i].n - mn, st.plan.rally[i].e - me) <= reach) { st.plan.rally.erase(st.plan.rally.begin() + i);  break; }
+            }
             else { const int i = nearest_corner(pf, mn, me, reach);  if (i >= 0) { pf.poly_n.erase(pf.poly_n.begin() + i);  pf.poly_e.erase(pf.poly_e.begin() + i); } }
         }
         ImPlot::EndPlot();
@@ -224,12 +262,10 @@ inline void list_panel(State& st, GcsLink& link, const VehicleState& s, bool ok,
     st.was_ok = ok;
     if (ok && !st.auto_got && s.have_home && ml.total > 0 && st.plan.pts.empty() && ml.phase == MissionLink::Idle) { link.download_mission();  st.auto_got = true; }
     if (ml.download_serial != st.seen_download) {                         // the drone's list has arrived: it becomes our plan
-        st.seen_download = ml.download_serial;  st.plan.pts.clear();  st.plan.land_at_end = false;  st.sel = -1;  st.fit = true;
-        for (const Waypoint& wp : ml.items) {
-            double n, e;  to_map(s, wp.lat_deg, wp.lon_deg, n, e);
-            if (wp.land) { st.plan.land_at_end = true;  continue; }
-            plan::Point q;  q.n = r1(n);  q.e = r1(e);  q.h = wp.height_m;  q.hold = wp.hold_s;  st.plan.pts.push_back(q);
-        }
+        st.seen_download = ml.download_serial;  st.sel = -1;  st.fit = true;
+        std::vector<Waypoint> got = ml.items;
+        for (Waypoint& wp : got) if (wp.cmd == DoCmd::None) { double n, e;  to_map(s, wp.lat_deg, wp.lon_deg, n, e);  wp.lat_deg = n;  wp.lon_deg = e; }
+        plan::collapse(got, st.plan);
     }
     const bool running = ok && ((s.custom_mode >> 16) & 1);
     if (!ok) ImGui::TextDisabled("no drone connected");
@@ -239,7 +275,7 @@ inline void list_panel(State& st, GcsLink& link, const VehicleState& s, bool ok,
     else if (ml.phase == MissionLink::Downloading) { ImGui::SameLine();  ImGui::TextDisabled("fetching..."); }
     else if (ml.result_serial > 0) { ImGui::SameLine();  ImGui::TextDisabled("| %s", mission_words(ml.last_result)); }
     int del = -1, from = -1, to = -1;
-    if (ImGui::BeginTable("##wp", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings, ImVec2(0, std::max(100.0f, ImGui::GetContentRegionAvail().y - 4)))) {
+    if (ImGui::BeginTable("##wp", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings, ImVec2(0, std::max(90.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() - 4)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 30);
         ImGui::TableSetupColumn("north m", ImGuiTableColumnFlags_WidthFixed, 66);
@@ -256,7 +292,7 @@ inline void list_panel(State& st, GcsLink& link, const VehicleState& s, bool ok,
             ImGui::TableNextRow();  ImGui::PushID((int)i);
             ImGui::TableSetColumnIndex(0);
             if (bad) ImGui::PushStyleColor(ImGuiCol_Text, k.red);
-            char lab[16];  std::snprintf(lab, sizeof lab, "%d", (int)i + 1);
+            char lab[16];  std::snprintf(lab, sizeof lab, "%d%s", (int)i + 1, q.speed > 0 || q.yaw >= 0 || q.release ? "*" : "");
             if (ImGui::Selectable(lab, st.sel == (int)i)) st.sel = (int)i;
             if (bad) ImGui::PopStyleColor();
             float* v[4] = {&q.n, &q.e, &q.h, &q.hold};
@@ -276,6 +312,16 @@ inline void list_panel(State& st, GcsLink& link, const VehicleState& s, bool ok,
         }
         ImGui::EndTable();
     }
+    if (st.sel >= 0 && st.sel < (int)st.plan.pts.size()) {           // what else this point does (a * in the table)
+        plan::Point& q = st.plan.pts[st.sel];
+        int yaw = q.yaw < 0 ? -1 : (int)q.yaw;
+        ImGui::Text("point %d:", st.sel + 1);
+        ImGui::SameLine();  ImGui::SetNextItemWidth(44);  ImGui::InputFloat("speed", &q.speed, 0, 0, "%.0f");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("m/s on the way to this point (0 = leave it as it is)");
+        ImGui::SameLine();  ImGui::SetNextItemWidth(44);  if (ImGui::InputInt("face", &yaw, 0, 0)) q.yaw = yaw < 0 ? -1.0f : (float)std::min(yaw, 360);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("turn to this compass direction on arrival (-1 = leave it)");
+        ImGui::SameLine();  ImGui::Checkbox("drop load", &q.release);
+    } else ImGui::TextDisabled("select a point to give it a speed, a direction or a load release");
     if (del >= 0) { st.plan.pts.erase(st.plan.pts.begin() + del);  st.sel = -1; }
     if (from >= 0) { plan::move_item(st.plan, from, to);  st.sel = to; }
     ImGui::End();
@@ -305,17 +351,22 @@ inline void checks_panel(State& st, const std::vector<plan::Issue>& issues, cons
     ImGui::SetNextItemWidth(70);  ImGui::InputFloat("climb m/s", &st.climb, 0, 0, "%.1f");
     ImGui::SetNextItemWidth(70);  ImGui::InputFloat("new point height m", &st.new_h, 0, 0, "%.0f");
     ImGui::Checkbox("land at the last point", &st.plan.land_at_end);
+    ImGui::SetNextItemWidth(70);  if (ImGui::InputInt("extra rounds", &st.plan.repeat, 0, 0)) st.plan.repeat = std::clamp(st.plan.repeat, 0, 100);
     if (ImGui::SmallButton("reverse")) plan::reverse(st.plan);
-    ImGui::SameLine();  if (ImGui::SmallButton("clear plan")) { st.plan.pts.clear();  st.sel = -1; }
+    ImGui::SameLine();  if (ImGui::SmallButton("clear plan")) { st.plan.pts.clear();  st.plan.repeat = 0;  st.sel = -1; }
     ImGui::Separator();
-    ImGui::TextColored(k.amber, "FENCE (checked here)");
+    ImGui::TextColored(k.amber, "FENCE (the drone obeys the shapes)");
     ImGui::Checkbox("circle around the start", &f.circle_on);
     if (f.circle_on) { ImGui::SetNextItemWidth(70);  ImGui::InputFloat("radius m", &f.radius, 0, 0, "%.0f"); }
     ImGui::SetNextItemWidth(70);  ImGui::InputFloat("height limit m", &f.max_height, 0, 0, "%.0f");
     ImGui::Text("polygon: %zu corner%s", f.poly_n.size(), f.poly_n.size() == 1 ? "" : "s");
     ImGui::SameLine();  if (ImGui::SmallButton("remove last") && !f.poly_n.empty()) { f.poly_n.pop_back();  f.poly_e.pop_back(); }
     ImGui::SameLine();  if (ImGui::SmallButton("clear")) { f.poly_n.clear();  f.poly_e.clear(); }
-    ImGui::TextDisabled("choose 'a fence corner' above the map, then click. Three corners make a polygon.");
+    {   int areas = 0;  for (const plan::Shape& z : f.nogo) areas += z.n.size() >= 3;
+        ImGui::Text("no-go areas: %d", areas);  ImGui::SameLine();  if (ImGui::SmallButton("clear##nogo")) f.nogo.clear();
+        ImGui::Text("rally points: %zu", st.plan.rally.size());  ImGui::SameLine();  if (ImGui::SmallButton("clear##rally")) st.plan.rally.clear();
+    }
+    ImGui::TextDisabled("Three corners make a shape. Send also sends shapes and rally points.");
     ImGui::End();
 }
 
@@ -343,8 +394,16 @@ inline void drone_panel(State& st, GcsLink& link, const VehicleState& s, bool ok
     ImGui::Separator();
     ImGui::TextColored(gui::col().amber, "FILES (Mission Planner format)");
     ImGui::SetNextItemWidth(-FLT_MIN);  ImGui::InputText("##file", st.file, sizeof st.file);
-    if (ImGui::Button("Save", ImVec2(80, 26))) save_file(st, s);
-    ImGui::SameLine();  if (ImGui::Button("Load", ImVec2(80, 26))) load_file(st, s);
+    if (ImGui::Button("Save", ImVec2(62, 26))) save_file(st, s);
+    ImGui::SameLine();  if (ImGui::Button("Load", ImVec2(62, 26))) load_file(st, s);
+    ImGui::SameLine();  if (ImGui::Button("KML", ImVec2(62, 26))) {          // the plan as a map file, next to the plan file
+        bool known;  const geo::Origin o = drone_origin(s, known);
+        std::filesystem::path out(st.file);  out.replace_extension(".kml");  std::error_code ec;
+        if (out.has_parent_path()) std::filesystem::create_directories(out.parent_path(), ec);
+        st.msg = kml::save(out.string(), kml::mission(st.plan, o, out.stem().string())) ? "wrote " + out.string() + (known ? "" : " (no drone: the start is the simulator's example place)")
+                                                                                       : "cannot write " + out.string();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("write the route, fences and rally points as a .kml file for Google Earth");
     if (!st.files_read) read_files(st);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::BeginCombo("##files", st.files.empty() ? "no files in plans/ yet" : "files in plans/")) {

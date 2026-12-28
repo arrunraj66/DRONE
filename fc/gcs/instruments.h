@@ -111,7 +111,8 @@ const char* ack_words(int r) {
     return "no answer";
 }
 const char* command_words(int c) {
-    switch (c) { case 400: return "arm / disarm";  case 22: return "take off";  case 21: return "land";  case 245: return "save numbers";  case 17: return "hold position";  case 192: return "fly to a spot";  case 300: return "start mission"; }
+    switch (c) { case 400: return "arm / disarm";  case 22: return "take off";  case 21: return "land";  case 245: return "save numbers";  case 17: return "hold position";  case 192: return "fly to a spot";  case 300: return "start mission";
+                  case 20: return "return home";  case 179: return "set home";  case 211: return "release load"; }
     return "command";
 }
 

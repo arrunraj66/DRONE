@@ -1,5 +1,6 @@
 // logs_page.h: the LOGS page of the ground station (piece M8): record what the drone reports to a .csv file, list the files in the "logs" folder,
 // open one, see two of its signals as graphs, and a table with the lowest, highest and average of every column.
+// A second file can be laid over the first to compare two flights, and a flight can be written as a .kml file (batch 3).
 #pragma once
 #include <cfloat>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "tlog.h"
+#include "kml.h"
 #include "mav_gcs.h"
 #include "gcs_shell.h"
 
@@ -18,6 +20,8 @@ struct State {
     std::string dir = "logs", status, loaded;
     std::vector<std::string> files;  double files_at = -100;
     tlog::Log log;
+    tlog::Log other;  std::string other_name, kml_msg;      // the flight laid over the first one
+    bool align = true;                                      // shift both so take-off is at 0 s
     int pick[2] = {4, 1};                                // which two columns the graphs show: height and roll to begin with
 };
 
@@ -69,7 +73,7 @@ inline void files_panel(State& st, double now) {
     for (const std::string& f : st.files) {
         const bool cur = st.rec.recording() && st.rec.path() == st.dir + "/" + f;
         if (ImGui::Selectable((f + (cur ? "   (recording)" : "")).c_str(), st.loaded == f)) {
-            st.log = tlog::load(st.dir + "/" + f);  st.loaded = f;
+            st.log = tlog::load(st.dir + "/" + f);  st.loaded = f;  st.kml_msg.clear();
         }
     }
     if (st.files.empty()) ImGui::TextDisabled("no logs yet: press Start recording");
@@ -91,26 +95,62 @@ inline void log_panel(State& st) {
     ImGui::TextColored(gui::col().cyan, "%s", st.loaded.c_str());
     ImGui::SameLine();  ImGui::TextDisabled("%zu rows, %.1f s%s", lg.rows.size(), lg.duration(), lg.bad_lines ? (", " + std::to_string(lg.bad_lines) + " damaged lines skipped").c_str() : "");
     if (lg.rows.size() < 2) { ImGui::TextDisabled("too short to draw");  return; }
+    if (ImGui::Button("Export KML")) {
+        const std::string out = st.dir + "/" + st.loaded.substr(0, st.loaded.rfind('.')) + ".kml";
+        size_t n = 0;  const std::string text = kml::track(lg, st.loaded, &n);
+        if (!n) st.kml_msg = "no positions in this log: nothing to draw on a map";
+        else st.kml_msg = kml::save(out, text) ? "wrote " + out + " (" + std::to_string(n) + " points)" : "cannot write " + out;
+    }
+    ImGui::SameLine();  ImGui::TextUnformatted("compare with");  ImGui::SameLine();
+    ImGui::SetNextItemWidth(300);
+    if (ImGui::BeginCombo("##other", st.other_name.empty() ? "(nothing)" : st.other_name.c_str())) {
+        if (ImGui::Selectable("(nothing)", st.other_name.empty())) { st.other_name.clear();  st.other = tlog::Log(); }
+        for (const std::string& f : st.files) if (f != st.loaded && ImGui::Selectable(f.c_str(), f == st.other_name)) { st.other = tlog::load(st.dir + "/" + f);  st.other_name = f; }
+        ImGui::EndCombo();
+    }
+    const bool two = !st.other_name.empty() && st.other.ok && st.other.rows.size() >= 2;
+    if (two) { ImGui::SameLine();  ImGui::Checkbox("line up at take-off", &st.align); }
+    if (!st.kml_msg.empty()) ImGui::TextWrapped("%s", st.kml_msg.c_str());
+    double za = 0, zb = 0;                                   // what to take off each file's clock
+    if (two && st.align) {
+        const double ta = tlog::takeoff_time(lg), tb = tlog::takeoff_time(st.other);
+        if (ta >= 0 && tb >= 0) { za = ta;  zb = tb; }
+        else ImGui::TextDisabled("one of them never took off: lined up at the start instead");
+    }
     const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
     col_combo("##g0", st.pick[0], half);  ImGui::SameLine();  col_combo("##g1", st.pick[1], half);
-    const std::vector<double> t = lg.column(0);
+    std::vector<double> t = lg.column(0), u;
+    for (double& v : t) v -= za;
+    if (two) { u = st.other.column(0);  for (double& v : u) v -= zb; }
     const float ph = std::max(120.0f, ImGui::GetContentRegionAvail().y * 0.5f);
     for (int k = 0; k < 2; ++k) {
         const std::vector<double> y = lg.column(st.pick[k]);
         if (ImPlot::BeginPlot((std::string("##p") + std::to_string(k)).c_str(), ImVec2(-1, ph * 0.5f - 4), ImPlotFlags_NoMouseText | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("s", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+            ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_Horizontal);
             ImPlot::PlotLine(tlog::col_name(st.pick[k]), t.data(), y.data(), (int)t.size());
+            if (two) {
+                const std::vector<double> y2 = st.other.column(st.pick[k]);
+                ImPlot::PlotLine((std::string(tlog::col_name(st.pick[k])) + " (other)").c_str(), u.data(), y2.data(), (int)u.size());
+            }
             ImPlot::EndPlot();
         }
+        if (two) {
+            const tlog::Diff d = tlog::difference(lg, st.other, st.pick[k], za - zb);
+            if (d.n) ImGui::TextDisabled("%s: typical difference %.3f, biggest %.3f, over %.1f s", tlog::col_name(st.pick[k]), d.rms, d.worst, d.seconds);
+            else ImGui::TextDisabled("the two flights do not overlap in time");
+        }
     }
-    if (ImGui::BeginTable("##stats", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) {
+    if (ImGui::BeginTable("##stats", two ? 5 : 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("column");  ImGui::TableSetupColumn("lowest");  ImGui::TableSetupColumn("highest");  ImGui::TableSetupColumn("average");
+        if (two) ImGui::TableSetupColumn("other average");
         ImGui::TableHeadersRow();
         for (int c = 1; c < tlog::N_COLS; ++c) {
             const tlog::Stats s = tlog::stats(lg.column(c));
             ImGui::TableNextRow();  ImGui::TableNextColumn();  ImGui::TextUnformatted(tlog::col_name(c));
             ImGui::TableNextColumn();  ImGui::Text("%.3f", s.lo);  ImGui::TableNextColumn();  ImGui::Text("%.3f", s.hi);  ImGui::TableNextColumn();  ImGui::Text("%.3f", s.mean);
+            if (two) { ImGui::TableNextColumn();  ImGui::Text("%.3f", tlog::stats(st.other.column(c)).mean); }
         }
         ImGui::EndTable();
     }

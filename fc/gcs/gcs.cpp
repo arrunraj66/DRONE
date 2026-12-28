@@ -64,6 +64,7 @@ int main(int argc, char** argv) {
     mavui::State mav_state;
     logsui::State logs_state;
     planui::State plan_state;
+    voice::Speaker speaker;
     std::vector<std::string> shown_log;
 
     gcsui::Shell shell;
@@ -82,6 +83,13 @@ int main(int argc, char** argv) {
         if (ok && !was_ok) { hist = History();  params_asked_at = -100; }                     // a fresh start of the picture
         was_ok = ok;
         if (ok && now - last_hist > 0.05) { hist.add((float)now, s);  last_hist = now; }
+        {   // what is worth saying out loud
+            callouts::In in;  in.seen = s.seen;  in.link_ok = ok;  in.armed = s.armed;  in.height_mode = (int)(s.custom_mode & 0xFF);
+            in.height_m = s.rel_alt_m;  in.battery_pct = s.remaining_pct;
+            in.low_pct = setupui::param_or(link, "BATT_LOW_PCT", 20);  in.crit_pct = setupui::param_or(link, "BATT_CRIT_PCT", 10);
+            for (const callouts::Phrase& p : speaker.caller.update(now, in, link.texts(), speaker.opt)) speaker.add(p);
+            speaker.pump();
+        }
         // ask for the numbers when the link comes up, and again if the list is incomplete a few seconds later
         if (ok && (int)link.params().size() < std::max(1, link.params_expected()) && now - params_asked_at > 4.0) { link.request_params();  params_asked_at = now; }
 
@@ -103,7 +111,7 @@ int main(int argc, char** argv) {
 
         if (shell.cur == 1) planui::plan_page(plan_state, link, s, hist, ok);
 
-        if (shell.cur == 2) setupui::setup_page(setup_state, link, s, ok, now);
+        if (shell.cur == 2) setupui::setup_page(setup_state, link, s, speaker, ok, now);
 
         if (shell.cur == 3) cfgui::config_page(config_state, link, ok, now, params_asked_at);
 

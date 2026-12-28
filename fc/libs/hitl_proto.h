@@ -5,12 +5,14 @@
 #include <string.h>
 
 namespace hitl {
-enum : uint8_t { CFG = 1, SENSORS = 2, ACT = 3 };
+// MAV_UP / MAV_DOWN carry the ground station's MAVLink bytes, when the BOARD is the autopilot (batch 3).
+enum : uint8_t { CFG = 1, SENSORS = 2, ACT = 3, MAV_UP = 4, MAV_DOWN = 5 };
 enum : uint8_t { NEW_BARO = 1, NEW_MAG = 2, NEW_GPS = 4 };
 #pragma pack(push, 1)
-struct CfgMsg    { double hover, climb, mix[12], mag_q[4], mag_off[3]; };
+// autopilot: 0 = the PC says arm / take off / land (viewer). 1 = the board takes its orders over MAVLink (sitl --hitl).
+struct CfgMsg    { double hover, climb, mix[12], mag_q[4], mag_off[3]; uint8_t autopilot; };
 struct SensorMsg { uint64_t t_us; uint8_t flags, armed, waiting, mode; float target_m, throttle, roll, pitch, yaw;
-                   float gyro[3], accel[3], baro_pa, mag[3]; double lat, lon; float alt, vel[3]; uint8_t fix, sats; };
+                   float gyro[3], accel[3], baro_pa, mag[3]; double lat, lon; float alt, vel[3]; uint8_t fix, sats; float volts, amps, batt_pct; };
 struct ActMsg    { uint64_t t_us; float motor[4]; uint8_t armed, waiting, mode; float roll, pitch, yaw, height; uint32_t cycles, bad; };
 #pragma pack(pop)
 constexpr size_t MAX_PAYLOAD = 200, MAX_WIRE = MAX_PAYLOAD + 12;

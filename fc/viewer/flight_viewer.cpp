@@ -137,6 +137,8 @@ int main(int argc, char** argv) {
     gui::init(win);                                 // the new panels (Dear ImGui)
     gui::plots_init();                              // and the graphs (ImPlot)
     gui::plots_theme();
+    gui::settings_load();                           // the look you chose last time (accent, opacity ...)
+    gui::restyle();
 
     Camera cam;  cam.pitch = -8;
     bool follow = true;                             // C toggles: camera follows the drone, or you fly the camera yourself
@@ -291,7 +293,7 @@ int main(int argc, char** argv) {
         if (changed == &knobs.max_rpm && knobs_prev.max_rpm > 0)                 // a faster fan on the same propeller pushes with rpm squared
             knobs.max_thrust_n *= (knobs.max_rpm / knobs_prev.max_rpm) * (knobs.max_rpm / knobs_prev.max_rpm);
         try { qp = params_from(knobs, qp_file, knobs_file); }
-        catch (const std::exception& e) { std::fprintf(stderr, "vehicle change refused: %s\n", e.what());  knobs = knobs_prev;  return; }
+        catch (const std::exception& e) { std::fprintf(stderr, "vehicle change refused: %s\n", e.what());  knobs = knobs_prev;  gui::toast(std::string("Vehicle change refused: ") + e.what(), gui::Level::Error);  return; }
         knobs_prev = knobs;
         fp.hover_throttle = hover_throttle(qp, START_HEIGHT);  fp.mixer = make_mixer(qp.x, qp.y, qp.spin);
         cam_dist = 1.4 * std::max(0.5, knobs.arm_m / knobs_file.arm_m);   // a bigger drone is looked at from further away
@@ -333,7 +335,7 @@ int main(int argc, char** argv) {
         double now = glfwGetTime();
         double dt = now - last;
         last = now;
-        if (pressed_once(GLFW_KEY_SPACE)) restart();
+        if (pressed_once(GLFW_KEY_SPACE)) { restart();  gui::toast("Flight restarted", gui::Level::Info); }
         if (pressed_once(GLFW_KEY_F9) || bui.drop_clicked) { bui.drop_clicked = false;  do_drop(); }
         if (pressed_once(GLFW_KEY_C)) follow = !follow;
         {   // the sensor menu
@@ -675,6 +677,9 @@ int main(int argc, char** argv) {
             const ImVec2 DS = ImGui::GetIO().DisplaySize;
             const float dtf = (float)std::min(dt, 0.1);
             pager.update(dtf);
+            {   gui::Status& stt = gui::status();
+                stt.paused = simbar.clock.paused;  stt.speed = simbar.clock.speed;  stt.board = hitlui.host.connected();  stt.armed = flight->armed();
+            }
             const int clicked = gui::rail_bar(pager, DS.x, dtf, sim_time, ImGui::GetIO().Framerate, flight->armed());
             if (clicked >= 0) pager.go(clicked);
             pager.draw([&](int page, bool live) {
@@ -827,7 +832,16 @@ int main(int argc, char** argv) {
         }
         // (the World settings are on the WORLD page now)      // the town on or off restarts the run
         if (!(pager.cur == 4 && sub_world == 1)) pui.drive = pui.turn = 0;      // the rover only drives while its buttons are on the screen
-        if (simbar.draw()) restart();
+        if (simbar.draw()) { restart();  gui::toast("Flight restarted", gui::Level::Info); }
+        {   // the toasts: what just happened, whatever page you are on
+            static bool was_linked = false, was_paused = false, was_armed = false;
+            const bool linked = hitlui.host.connected(), armed_now = flight->armed();
+            if (linked != was_linked) gui::toast(linked ? "Board connected: it is flying the drone" : "Board disconnected: the PC flies again", linked ? gui::Level::Ok : gui::Level::Warn);
+            if (armed_now != was_armed) gui::toast(armed_now ? "Armed" : "Disarmed", armed_now ? gui::Level::Warn : gui::Level::Info);
+            if (simbar.clock.paused != was_paused) gui::toast(simbar.clock.paused ? "Simulation paused" : "Simulation running", gui::Level::Info);
+            was_linked = linked;  was_armed = armed_now;  was_paused = simbar.clock.paused;
+            gui::toasts_draw(ImGui::GetIO().DisplaySize.x);
+        }
         gui::frame_end();
 
         if (const char* shot = std::getenv("VIEWER_SHOT")) {      // test helper: VIEWER_SHOT=file.ppm saves one picture and quits.
@@ -835,6 +849,7 @@ int main(int argc, char** argv) {
             const char* go = std::getenv("VIEWER_GO");
             if (frames == 0 && std::getenv("VIEWER_PAGE")) { pager.cur = std::atoi(std::getenv("VIEWER_PAGE"));  pager.underline_x = -1; }
             if (go && frames == 100) pager.go(std::atoi(go));
+            if (std::getenv("VIEWER_TOAST") && frames == 120) { gui::toast("Vehicle change refused: thrust below weight", gui::Level::Error);  gui::toast("Board connected: it is flying the drone", gui::Level::Ok); }
             if (++frames == (go ? 112 : 150)) {
                 std::vector<unsigned char> px((size_t)w * h * 3), flip((size_t)w * h * 3);
                 glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());

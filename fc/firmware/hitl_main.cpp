@@ -1,7 +1,10 @@
 // hitl_main.cpp: HITL firmware for STM32H753. Link: USART3, PD8 = TX, PD9 = RX, 921600 baud.
 // (Nucleo-H753ZI: that is the USB serial port of the ST-Link. Cube-style board: TELEM2.)
 // NO motor pin is ever set up here: the motor numbers only travel back to the PC.
+// Since batch 3 the board can also answer the ground station itself (MAVLink). That code uses a little memory on
+// demand, so this HITL build has a small heap in the big RAM. The flight code itself still asks for none.
 #include <stdint.h>
+#include <stdlib.h>
 #include "h7_regs.h"
 #include "hitl_app.h"
 
@@ -13,9 +16,20 @@ constexpr uint32_t CLOCK_HZ = 64000000u, BAUD = 921600u;
 alignas(HitlApp) static unsigned char g_mem[sizeof(HitlApp)];   // no heap, and never destroyed
 extern "C" uint32_t cycle_count(void) { return DWT_CYCCNT; }
 
-// Nothing is ever deleted (there is no heap). This keeps the C library's free() and malloc() out of the firmware.
-void operator delete(void*) noexcept {}
-void operator delete(void*, unsigned int) noexcept {}
+// A 64 KB heap for the MAVLink code (its message queue and text), in the AXI SRAM, which nothing else uses.
+__attribute__((section(".axi_sram"), aligned(8))) static char g_heap[64 * 1024];
+extern "C" void* _sbrk(int n) {
+    static int used = 0;
+    if (used + n > (int)sizeof g_heap || used + n < 0) return (void*)-1;
+    char* at = g_heap + used;  used += n;  return at;
+}
+// plain new and delete, without the C++ library's error reporting (it would add a lot of code)
+void* operator new(size_t n) { void* p = malloc(n ? n : 1);  while (!p) {}  return p; }
+void* operator new[](size_t n) { return operator new(n); }
+void operator delete(void* p) noexcept { free(p); }
+void operator delete[](void* p) noexcept { free(p); }
+void operator delete(void* p, unsigned int) noexcept { free(p); }
+void operator delete[](void* p, unsigned int) noexcept { free(p); }
 
 static void speed_up() {                                   // instruction cache on, and the cycle counter
     __asm volatile("dsb\n isb");
@@ -38,10 +52,11 @@ static void uart_start() {
 
 int main(void) {
     speed_up();
+    for (char& c : g_heap) c = 0;                          // this RAM has error checking: write it once before use
     uart_start();
     HitlApp& app = *new (g_mem) HitlApp();
     app.cycles = cycle_count;
-    static uint8_t out[hitl::MAX_WIRE];
+    static uint8_t out[HitlApp::OUT_MAX];
     uint32_t last = DWT_CYCCNT;
     bool lost = true;
     for (;;) {                                             // the PC waits for each reply, so polling loses nothing

@@ -29,6 +29,10 @@ public:
     // sysid: which vehicle we are (1 is normal). params_path: where "save" writes (empty = saving refused).
     MavVehicle(Transport& wire, int sysid = 1, std::string params_path = "");
 
+    // SIMULATOR ONLY: how "hold the drone like this" (MAV_CMD_USER_1) reaches the simulator. Left empty on a real board.
+    void (*sim_pose)(void* who, int what, double roll_deg, double pitch_deg) = nullptr;
+    void* sim_pose_who = nullptr;
+
     // Call once per flight tick (cheap: most calls do nothing). Reads what arrived, sends what is due.
     void service(Flight& flight, Hal& hal, const LinkExtras& extra);
 
@@ -54,6 +58,8 @@ private:
     int  prev_mode_ = -1, prev_pmode_ = 0;
     // mission upload in progress (the ground station sends a count, we ask for the items one at a time)
     std::vector<Waypoint> up_;
+    int up_type_ = 0, corners_left_ = 0;  GeoFence up_fence_;  RallyList up_rally_;     // 0 = mission, 1 = fence, 2 = rally
+    long prev_release_ = 0;
     bool up_active_ = false;  int up_count_ = 0, up_next_ = 0, up_tries_ = 0, up_sys_ = 0, up_comp_ = 0;
     uint64_t up_last_us_ = 0, now_us_ = 0, next_cur_ = 0;
     long prev_reached_ = 0;  bool prev_mission_running_ = false;

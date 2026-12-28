@@ -13,24 +13,67 @@
 #include <vector>
 #include "geo.h"
 #include "mission.h"
+#include "mission_wire.h"
 
 namespace plan {
 
-struct Point { float n = 0, e = 0, h = 6, hold = 0; };      // metres north, metres east, height above the start, seconds to wait there
+struct Point { float n = 0, e = 0, h = 6, hold = 0;  float speed = 0, yaw = -1;  bool release = false; };
+struct Shape { std::vector<float> n, e; };                  // a polygon on the map
+struct Spot  { float n = 0, e = 0; };      // metres north, metres east, height above the start, seconds to wait there
+                                                            // after it: speed for the leg to it (0 = keep), heading from it (-1 = keep), drop the load
 
 struct Fence {
     bool circle_on = false;  float radius = 100;            // stay within this many metres of the start
     float max_height = 100;                                 // and below this height
     std::vector<float> poly_n, poly_e;                      // corners of a polygon fence; three or more switch it on
     bool poly_on() const { return poly_n.size() >= 3; }
+    std::vector<Shape> nogo;                                // areas the drone must stay out of
 };
 
 struct Plan {
     std::vector<Point> pts;
     bool land_at_end = false;                               // land at the last point
     Fence fence;
-    int items() const { return (int)pts.size() + (land_at_end && !pts.empty() ? 1 : 0); }     // what the drone will hold
+    int repeat = 0;                                          // fly the whole list this many extra times
+    std::vector<Spot> rally;                                 // other places "return home" may go to
+    int items() const {                                      // what the drone will hold
+        if (pts.empty()) return 0;
+        int k = (int)pts.size() + (land_at_end ? 1 : 0) + (repeat > 0 ? 1 : 0);
+        for (const Point& q : pts) k += (q.speed > 0) + (q.yaw >= 0) + (q.release ? 1 : 0);
+        return k;
+    }
 };
+
+// ---------------------------------------------------------------- the list the drone gets
+// Places come out as metres north / east in lat_deg / lon_deg; the sender turns them into degrees.
+inline std::vector<Waypoint> expand(const Plan& p) {
+    std::vector<Waypoint> out;
+    auto act = [&](DoCmd c, float arg, int times) { Waypoint w;  w.cmd = c;  w.arg = arg;  w.times = times;  out.push_back(w); };
+    for (const Point& q : p.pts) {
+        if (q.speed > 0) act(DoCmd::Speed, std::clamp(q.speed, 0.5f, 15.0f), 0);
+        Waypoint w;  w.lat_deg = q.n;  w.lon_deg = q.e;  w.height_m = std::clamp(q.h, 0.5f, 100.0f);  w.hold_s = std::max(0.0f, q.hold);  out.push_back(w);
+        if (q.yaw >= 0) act(DoCmd::Yaw, std::min(q.yaw, 360.0f), 0);
+        if (q.release) act(DoCmd::Release, 0, 0);
+    }
+    if (p.repeat > 0 && !p.pts.empty()) act(DoCmd::Jump, 0, std::min(p.repeat, 100));
+    if (p.land_at_end && !p.pts.empty()) { Waypoint w;  w.lat_deg = p.pts.back().n;  w.lon_deg = p.pts.back().e;  w.land = true;  out.push_back(w); }
+    return out;
+}
+// the other way, for a list from the drone or a file (places again as metres in lat_deg / lon_deg)
+inline void collapse(const std::vector<Waypoint>& in, Plan& p) {
+    p.pts.clear();  p.land_at_end = false;  p.repeat = 0;  float speed = 0;
+    for (const Waypoint& w : in) {
+        if (w.cmd == DoCmd::Speed) speed = w.arg;
+        else if (w.cmd == DoCmd::Yaw) { if (!p.pts.empty()) p.pts.back().yaw = w.arg; }
+        else if (w.cmd == DoCmd::Release) { if (!p.pts.empty()) p.pts.back().release = true; }
+        else if (w.cmd == DoCmd::Jump) p.repeat = w.times;
+        else if (w.land) p.land_at_end = true;
+        else {
+            Point q;  q.n = (float)(std::round(w.lat_deg * 10) / 10);  q.e = (float)(std::round(w.lon_deg * 10) / 10);
+            q.h = w.height_m;  q.hold = w.hold_s;  q.speed = speed;  speed = 0;  p.pts.push_back(q);
+        }
+    }
+}
 
 // ---------------------------------------------------------------- fence
 inline bool inside_poly(const Fence& f, float n, float e) {          // the classic "count the edges a ray crosses" test
@@ -44,6 +87,11 @@ inline bool inside_poly(const Fence& f, float n, float e) {          // the clas
 inline bool inside_fence(const Fence& f, float n, float e) {         // sideways only; height is checked on its own
     if (f.circle_on && std::hypot(n, e) > f.radius) return false;
     if (f.poly_on() && !inside_poly(f, n, e)) return false;
+    for (const Shape& z : f.nogo) {
+        if (z.n.size() < 3) continue;
+        Fence t;  t.poly_n = z.n;  t.poly_e = z.e;
+        if (inside_poly(t, n, e)) return false;
+    }
     return true;
 }
 
@@ -56,11 +104,17 @@ inline Estimate estimate(const Plan& p, float speed, float climb) {
     Estimate r;  float n = 0, e = 0, h = 0;
     speed = std::max(0.1f, speed);  climb = std::max(0.1f, climb);
     for (const Point& q : p.pts) {
+        if (q.speed > 0) speed = std::clamp(q.speed, 0.5f, 15.0f);        // holds from here on
         const float d = std::hypot(q.n - n, q.e - e);
         r.distance_m += d;
         r.time_s += std::max(d / speed, std::fabs(q.h - h) / climb) + std::max(0.0f, q.hold);
         n = q.n;  e = q.e;  h = q.h;
         r.max_range_m = std::max(r.max_range_m, std::hypot(n, e));  r.max_h = std::max(r.max_h, h);
+    }
+    if (p.repeat > 0 && !p.pts.empty()) {                    // each repeat: back to the first point, then the whole list again
+        float d = 0, t = 0, ln = p.pts.back().n, le = p.pts.back().e;
+        for (const Point& q : p.pts) { const float leg = std::hypot(q.n - ln, q.e - le);  d += leg;  t += leg / speed + std::max(0.0f, q.hold);  ln = q.n;  le = q.e; }
+        r.distance_m += d * (float)p.repeat;  r.time_s += t * (float)p.repeat;
     }
     if (p.land_at_end && !p.pts.empty()) r.time_s += h / climb;
     return r;
@@ -75,19 +129,26 @@ inline std::vector<Issue> check(const Plan& p) {
     if (p.items() > MISSION_MAX) add(-1, true, "too many items: the drone holds at most " + std::to_string(MISSION_MAX));
     const Fence& f = p.fence;
     if (f.poly_on() && !inside_poly(f, 0, 0)) add(-1, true, "the start is outside the polygon fence");
+    {   size_t corners = f.poly_on() ? f.poly_n.size() : 0;  int shapes = f.poly_on() ? 1 : 0;
+        for (const Shape& z : f.nogo) if (z.n.size() >= 3) { corners += z.n.size();  ++shapes; }
+        if (corners > 64 || shapes > 8) add(-1, true, "the drone holds at most 8 fence shapes and 64 corners");
+        if (p.rally.size() > 10) add(-1, true, "the drone holds at most 10 rally points");
+        if (!inside_fence(f, 0, 0) && !(f.poly_on() && !inside_poly(f, 0, 0))) add(-1, true, "the start is in a no-go area");
+        if (p.repeat > 0 && p.pts.size() > 1 && !inside_fence(f, p.pts.back().n, p.pts.back().e)) add(-1, true, "the repeat starts outside the fence");
+    }
     float pn = 0, pe = 0, ph = 0;
     for (size_t i = 0; i < p.pts.size(); ++i) {
         const Point& q = p.pts[i];  const int k = (int)i;
         const bool h_ok = q.h >= 0.5f && q.h <= 100.0f;
         if (!h_ok) add(k, true, "height must be 0.5 to 100 m");
         if (q.hold < 0) add(k, true, "wait time cannot be negative");
-        if (!inside_fence(f, q.n, q.e)) add(k, true, "outside the fence");
+        if (!inside_fence(f, q.n, q.e)) add(k, true, "outside the fence, or in a no-go area");
         else {                                                         // both ends fine: does the straight leg still leave the fence?
             const float d = std::hypot(q.n - pn, q.e - pe);
             const int steps = std::max(1, (int)std::ceil(d));
             for (int s = 1; s < steps; ++s) {
                 const float t = (float)s / steps;
-                if (!inside_fence(f, pn + (q.n - pn) * t, pe + (q.e - pe) * t)) { add(k, true, "the leg to this point leaves the fence"); break; }
+                if (!inside_fence(f, pn + (q.n - pn) * t, pe + (q.e - pe) * t)) { add(k, true, "the leg to this point crosses the fence or a no-go area"); break; }
             }
         }
         if (h_ok && f.max_height > 0 && q.h > f.max_height) add(k, true, "higher than the fence allows");
@@ -129,11 +190,15 @@ inline std::string export_wpl(const Plan& p, const geo::Origin& o) {
     std::string s = "QGC WPL 110\n";  char b[256];
     std::snprintf(b, sizeof b, "0\t1\t0\t16\t0\t0\t0\t0\t%.8f\t%.8f\t%.2f\t1\n", o.lat_deg, o.lon_deg, o.alt_m);  s += b;
     int seq = 1;  double lat = o.lat_deg, lon = o.lon_deg, alt;
-    for (const Point& q : p.pts) {
-        geo::from_local(Vec3{q.n, q.e, 0}, o, lat, lon, alt);
-        std::snprintf(b, sizeof b, "%d\t0\t3\t16\t%.2f\t0\t0\t0\t%.8f\t%.8f\t%.2f\t1\n", seq++, std::max(0.0f, q.hold), lat, lon, q.h);  s += b;
+    for (const Waypoint& w : expand(p)) {
+        const wire::Item wi = wire::to_item(w);
+        if (w.cmd != DoCmd::None) {                        // an action: no place. A jump counts items the way the file does (home is 0)
+            const float p1 = w.cmd == DoCmd::Jump ? wi.p1 + 1 : wi.p1;
+            std::snprintf(b, sizeof b, "%d\t0\t2\t%d\t%.2f\t%.2f\t0\t0\t0\t0\t0\t1\n", seq++, wi.cmd, p1, wi.p2);  s += b;  continue;
+        }
+        geo::from_local(Vec3{w.lat_deg, w.lon_deg, 0}, o, lat, lon, alt);
+        std::snprintf(b, sizeof b, "%d\t0\t3\t%d\t%.2f\t0\t0\t0\t%.8f\t%.8f\t%.2f\t1\n", seq++, wi.cmd, wi.p1, lat, lon, w.land ? 0.0f : w.height_m);  s += b;
     }
-    if (p.land_at_end && !p.pts.empty()) { std::snprintf(b, sizeof b, "%d\t0\t3\t21\t0\t0\t0\t0\t%.8f\t%.8f\t0.00\t1\n", seq++, lat, lon);  s += b; }
     return s;
 }
 
@@ -146,6 +211,7 @@ struct ImportResult {
 // `origin` is where the drone starts (metres are measured from it). When `origin_known` is false the file's own home line is used.
 inline ImportResult import_wpl(const std::string& text, geo::Origin origin, bool origin_known) {
     ImportResult r;  std::istringstream in(text);  std::string line;  int lineno = 0;  bool header = false, first_row = true;
+    float next_speed = 0;
     auto note = [&](int ln, const std::string& t) { r.notes.push_back("line " + std::to_string(ln) + ": " + t); };
     while (std::getline(in, line)) {
         ++lineno;
@@ -172,6 +238,7 @@ inline ImportResult import_wpl(const std::string& text, geo::Origin origin, bool
             if (lat == 0 && lon == 0) { note(lineno, "a waypoint with no place (0, 0) was skipped");  continue; }
             const Vec3 v = geo::to_local(lat, lon, 0, origin);
             Point q;  q.n = (float)(std::round(v.x * 10) / 10);  q.e = (float)(std::round(v.y * 10) / 10);  q.hold = (float)std::max(0.0, f[4]);
+            q.speed = next_speed;  next_speed = 0;
             if (frame == 0) q.h = (float)(alt - origin.alt_m);
             else { q.h = (float)alt;  if (frame != 3 && frame != 6) note(lineno, "height frame " + std::to_string(frame) + " not understood, height used as given"); }
             r.plan.pts.push_back(q);
@@ -185,7 +252,14 @@ inline ImportResult import_wpl(const std::string& text, geo::Origin origin, bool
                 }
             }
             r.plan.land_at_end = true;
-        } else if (cmd == 22) note(lineno, "take off item skipped (use the Take off button)");
+        } else if (cmd == wire::DO_CHANGE_SPEED) next_speed = (float)std::clamp(f[5], 0.5, 15.0);
+        else if (cmd == wire::CONDITION_YAW && !r.plan.pts.empty()) r.plan.pts.back().yaw = (float)std::clamp(f[4], 0.0, 360.0);
+        else if (cmd == wire::DO_GRIPPER && f[5] == 0 && !r.plan.pts.empty()) r.plan.pts.back().release = true;
+        else if (cmd == wire::DO_JUMP) {
+            r.plan.repeat = (int)std::clamp(f[5], 0.0, 100.0);
+            if (f[4] > 1) note(lineno, "a jump to the middle of the list: read as repeating the whole list");
+        }
+        else if (cmd == 22) note(lineno, "take off item skipped (use the Take off button)");
         else note(lineno, "command " + std::to_string(cmd) + " is not supported, skipped");
     }
     if (!header) { r.error = "the file is empty";  return r; }

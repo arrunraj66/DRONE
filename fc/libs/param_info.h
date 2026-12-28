@@ -42,6 +42,18 @@ inline const Info* table(int& count) {
         {"LINK_FS_S",    "Safety",     "s",   0, 60,    "Seconds without a ground-station heartbeat before the link failsafe acts. 0 turns it off."},
         {"FENCE_RADIUS", "Safety",     "m",   0, 5000,  "Flying farther than this from home is stopped. 0 turns it off."},
         {"FENCE_ALT",    "Safety",     "m",   0, 500,   "Flying higher than this is stopped. 0 turns it off."},
+        {"INS_ACC_OFF_X", "Calibration", "m/s2", -3, 3, "Accelerometer offset, X axis: taken off every reading. Set by the Calibrate tab (six sides)."},
+        {"INS_ACC_OFF_Y", "Calibration", "m/s2", -3, 3, "Accelerometer offset, Y axis: taken off every reading. Set by the Calibrate tab (six sides)."},
+        {"INS_ACC_OFF_Z", "Calibration", "m/s2", -3, 3, "Accelerometer offset, Z axis: taken off every reading. Set by the Calibrate tab (six sides)."},
+        {"INS_ACC_SCL_X", "Calibration", "", 0.8, 1.2, "Accelerometer scale, X axis: the reading is multiplied by it after the offset. 1 = no change."},
+        {"INS_ACC_SCL_Y", "Calibration", "", 0.8, 1.2, "Accelerometer scale, Y axis: the reading is multiplied by it after the offset. 1 = no change."},
+        {"INS_ACC_SCL_Z", "Calibration", "", 0.8, 1.2, "Accelerometer scale, Z axis: the reading is multiplied by it after the offset. 1 = no change."},
+        {"INS_GYR_OFF_X", "Calibration", "rad/s", -0.2, 0.2, "Gyro offset, X axis: what it reads when the drone is not turning. Taken off every reading."},
+        {"INS_GYR_OFF_Y", "Calibration", "rad/s", -0.2, 0.2, "Gyro offset, Y axis: what it reads when the drone is not turning. Taken off every reading."},
+        {"INS_GYR_OFF_Z", "Calibration", "rad/s", -0.2, 0.2, "Gyro offset, Z axis: what it reads when the drone is not turning. Taken off every reading."},
+        {"MAG_OFS_X", "Calibration", "uT", -200, 200, "Compass offset, X axis of the chip: the field made by the drone itself. Set by the Calibrate tab."},
+        {"MAG_OFS_Y", "Calibration", "uT", -200, 200, "Compass offset, Y axis of the chip: the field made by the drone itself. Set by the Calibrate tab."},
+        {"MAG_OFS_Z", "Calibration", "uT", -200, 200, "Compass offset, Z axis of the chip: the field made by the drone itself. Set by the Calibrate tab."},
     };
     count = (int)(sizeof T / sizeof T[0]);
     return T;

@@ -17,11 +17,11 @@ inline void plots_theme() {
     ImVec4* c = s.Colors;
     c[ImPlotCol_FrameBg]    = ImVec4(0, 0, 0, 0);                  // the panel behind it already has a colour
     c[ImPlotCol_PlotBg]     = ImVec4(0.00f, 0.03f, 0.05f, 0.85f);
-    c[ImPlotCol_PlotBorder] = ImVec4(0.25f, 0.95f, 1.00f, 0.35f);
-    c[ImPlotCol_AxisGrid]   = ImVec4(0.25f, 0.95f, 1.00f, 0.14f);
+    c[ImPlotCol_PlotBorder] = ImVec4(col().cyan.x, col().cyan.y, col().cyan.z, 0.35f);
+    c[ImPlotCol_AxisGrid]   = ImVec4(col().cyan.x, col().cyan.y, col().cyan.z, 0.14f);
     c[ImPlotCol_AxisText]   = ImVec4(0.55f, 0.80f, 0.85f, 1.00f);
     c[ImPlotCol_LegendBg]   = ImVec4(0.02f, 0.08f, 0.11f, 0.85f);
-    c[ImPlotCol_LegendBorder] = ImVec4(0.25f, 0.95f, 1.00f, 0.30f);
+    c[ImPlotCol_LegendBorder] = ImVec4(col().cyan.x, col().cyan.y, col().cyan.z, 0.30f);
 }
 
 // One graph: time along the bottom, the last `window_s` seconds, two lines.

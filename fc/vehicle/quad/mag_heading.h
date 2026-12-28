@@ -9,6 +9,8 @@ class MagHeading {
 public:
     explicit MagHeading(const MagMount& mount) : mount_(mount) {}
 
+    void set_mount(const MagMount& m) { mount_ = m; }   // a new calibration: used from the next reading on
+
     // Call every flight tick with Hal::read_mag(). Only NEW readings count (a reading is new when its time stamp changes).
     void update(const MagSample& s) {
         if (!s.valid || (have_ && s.t_us == last_t_us_)) return;

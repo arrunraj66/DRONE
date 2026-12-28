@@ -129,7 +129,7 @@ inline int rail_bar(Pager& pg, float W, float dt, double sim_time, float fps, bo
     }
     ImGui::End();
 
-    // ---- the strip across the top: which page, the clock, the frame rate, armed or safe
+    // ---- the strip across the top: which page, the state lights, the clock and the frame rate. Solid enough to read over any scene.
     const float SH = 46 * s;
     ImGui::SetNextWindowPos(ImVec2(rw, 0));
     ImGui::SetNextWindowSize(ImVec2(std::max(1.0f, W - rw), SH));
@@ -138,19 +138,41 @@ inline int rail_bar(Pager& pg, float W, float dt, double sim_time, float fps, bo
     ImGui::Begin("##strip", nullptr, fl | ImGuiWindowFlags_NoInputs);
     ImGui::PopStyleVar(2);
     dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilledMultiColor(ImVec2(rw, 0), ImVec2(W, SH), U(ImVec4(0.01f, 0.03f, 0.05f, 1), 0.85f), U(ImVec4(0.01f, 0.03f, 0.05f, 1), 0.85f),
-                                U(ImVec4(0.01f, 0.03f, 0.05f, 1), 0.25f), U(ImVec4(0.01f, 0.03f, 0.05f, 1), 0.25f));
-    dl->AddLine(ImVec2(rw, SH), ImVec2(W, SH), U(k.cyan, 0.30f), 1);
+    const ImVec4 ink(0.008f, 0.020f, 0.032f, 1);
+    dl->AddRectFilledMultiColor(ImVec2(rw, 0), ImVec2(W, SH), U(ink, 0.95f), U(ink, 0.95f), U(ink, 0.88f), U(ink, 0.88f));
+    dl->AddLine(ImVec2(rw, SH), ImVec2(W, SH), U(k.cyan, 0.42f), 1);
+    dl->AddRectFilled(ImVec2(rw, SH - 1 * s), ImVec2(rw + 140 * s, SH + 1 * s), U(k.cyan, 1));      // a bright tab at the start of the line
+    const double tnow = ImGui::GetTime();
     {   const float fs = 20 * s, x = rw + 22 * s;
-        dl->AddText(fonts().title, fs, ImVec2(x, 6 * s), U(k.cyan, 1), page_name(pg.cur));
-        dl->AddText(fonts().mono, 13 * s, ImVec2(x, 6 * s + fs + 1 * s), U(k.cyan_dim, 1), page_blurb(pg.cur));
-        char b[64];
-        std::snprintf(b, sizeof b, "T+ %06.1f S", sim_time);
-        const ImVec2 sz = fonts().mono->CalcTextSizeA(16 * s, 1e9f, 0, b);
-        dl->AddText(fonts().mono, 16 * s, ImVec2(W - 22 * s - sz.x, 6 * s), U(k.text, 0.95f), b);
-        std::snprintf(b, sizeof b, "%.0f FPS    %s", fps, armed ? "ARMED" : "SAFE");
-        const ImVec2 sz2 = fonts().mono->CalcTextSizeA(14 * s, 1e9f, 0, b);
-        dl->AddText(fonts().mono, 14 * s, ImVec2(W - 22 * s - sz2.x, 6 * s + 18 * s), armed ? U(k.green, 1) : U(k.cyan_dim, 1), b);
+        dl->AddText(fonts().title, fs, ImVec2(x, 5 * s), U(k.cyan, 1), page_name(pg.cur));
+        dl->AddText(fonts().mono, 13 * s, ImVec2(x, 5 * s + fs + 1 * s), U(k.cyan_dim, 1.0f), page_blurb(pg.cur));
+        // right side, from the right edge inwards: the clock, then a row of state lights under it
+        const std::string clk = clock_text(sim_time);
+        const ImVec2 sz = fonts().mono->CalcTextSizeA(17 * s, 1e9f, 0, clk.c_str());
+        dl->AddText(fonts().mono, 17 * s, ImVec2(W - 22 * s - sz.x, 4 * s), U(k.text, 1), clk.c_str());
+        const Status& st = status();
+        struct Chip { const char* text;  ImVec4 c;  bool pulse; };
+        char run[32];
+        if (st.paused) std::snprintf(run, sizeof run, "PAUSED");
+        else if (std::fabs(st.speed - 1.0f) < 0.02f) std::snprintf(run, sizeof run, "RUN");
+        else std::snprintf(run, sizeof run, "RUN %.2gx", st.speed);
+        char fp[24];  std::snprintf(fp, sizeof fp, "%.0f FPS", fps);
+        const Chip chips[4] = {{run, st.paused ? k.amber : k.green, st.paused}, {st.board ? "BOARD" : "SIM", st.board ? k.amber : k.cyan, false},
+                               {armed ? "ARMED" : "SAFE", armed ? k.red : k.cyan_dim, armed}, {fp, fps < 30 ? k.amber : k.cyan_dim, false}};
+        float x2 = W - 22 * s;
+        const float cy2 = 4 * s + 17 * s + 9 * s;
+        for (int i = 3; i >= 0; --i) {
+            const ImVec2 tsz = fonts().mono->CalcTextSizeA(13 * s, 1e9f, 0, chips[i].text);
+            x2 -= tsz.x;
+            dl->AddText(fonts().mono, 13 * s, ImVec2(x2, cy2 - tsz.y * 0.5f), U(chips[i].c, 1), chips[i].text);
+            if (i < 3) {                                                          // the light (the last chip, the frame rate, has none)
+                const float pulse = chips[i].pulse && settings().motion ? 0.55f + 0.45f * std::sin((float)tnow * 6.0f) : 1.0f;
+                x2 -= 12 * s;
+                dl->AddCircleFilled(ImVec2(x2 + 3 * s, cy2), 6 * s, U(chips[i].c, 0.16f * pulse));
+                dl->AddCircleFilled(ImVec2(x2 + 3 * s, cy2), 3 * s, U(chips[i].c, pulse));
+            }
+            x2 -= 16 * s;
+        }
     }
     ImGui::End();
     return clicked;

@@ -2,6 +2,7 @@
 #include <cstring>
 #include <cmath>
 #include "mavlink.h"
+#include "mission_wire.h"
 
 namespace {
 const mavlink_channel_t CHAN = MAVLINK_COMM_1;            // a second parser, so a test can hold both ends in one program
@@ -59,16 +60,16 @@ void GcsLink::go_to(double lat, double lon, float h) {
 void GcsLink::send_up_count() {
     mavlink_message_t m;
     mavlink_msg_mission_count_pack_chan(MY_SYS, MY_COMP, CHAN, &m, (uint8_t)(st_.sysid ? st_.sysid : 1), MAV_COMP_ID_AUTOPILOT1,
-                                        (uint16_t)up_.size(), MAV_MISSION_TYPE_MISSION, 0);
+                                        (uint16_t)up_.size(), (uint8_t)up_type_, 0);
     send_msg(&m);  last_tx_us_ = now_us_;
 }
 void GcsLink::send_up_item(int seq) {
     if (seq < 0 || seq >= (int)up_.size()) return;
-    const Waypoint& w = up_[seq];
+    const UpItem& w = up_[seq];
     mavlink_message_t m;
     mavlink_msg_mission_item_int_pack_chan(MY_SYS, MY_COMP, CHAN, &m, (uint8_t)(st_.sysid ? st_.sysid : 1), MAV_COMP_ID_AUTOPILOT1,
-        (uint16_t)seq, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT, w.land ? MAV_CMD_NAV_LAND : MAV_CMD_NAV_WAYPOINT, 0, 1, w.hold_s, 0, 0, NAN,
-        (int32_t)std::lround(w.lat_deg * 1e7), (int32_t)std::lround(w.lon_deg * 1e7), w.land ? 0.0f : w.height_m, MAV_MISSION_TYPE_MISSION);
+        (uint16_t)seq, (uint8_t)w.frame, (uint16_t)w.cmd, 0, 1, w.p1, w.p2, 0, NAN,
+        (int32_t)std::lround(w.lat * 1e7), (int32_t)std::lround(w.lon * 1e7), w.z, (uint8_t)up_type_);
     send_msg(&m);  last_tx_us_ = now_us_;
 }
 void GcsLink::send_download_request(int seq) {
@@ -77,9 +78,44 @@ void GcsLink::send_download_request(int seq) {
     else mavlink_msg_mission_request_int_pack_chan(MY_SYS, MY_COMP, CHAN, &m, (uint8_t)(st_.sysid ? st_.sysid : 1), MAV_COMP_ID_AUTOPILOT1, (uint16_t)seq, MAV_MISSION_TYPE_MISSION);
     send_msg(&m);  last_tx_us_ = now_us_;
 }
-void GcsLink::upload_mission(const std::vector<Waypoint>& w) {
-    up_ = w;  tries_ = 0;  ms_.phase = MissionLink::Uploading;  ms_.last_result = -1;  tx_next_ = 0;
+void GcsLink::begin_upload(Upload u) {
+    if (ms_.phase == MissionLink::Uploading) { waiting_.push_back(std::move(u));  return; }       // one at a time
+    up_ = std::move(u.items);  up_type_ = u.type;  tries_ = 0;  ms_.phase = MissionLink::Uploading;  ms_.last_result = -1;  tx_next_ = 0;
     send_up_count();
+}
+void GcsLink::upload_mission(const std::vector<Waypoint>& w) {
+    waiting_.clear();  ms_.phase = MissionLink::Idle;                  // a new plan replaces whatever was being sent
+    Upload u;  u.type = MAV_MISSION_TYPE_MISSION;
+    for (const Waypoint& p : w) {
+        const wire::Item wi = wire::to_item(p);  const bool act = p.cmd != DoCmd::None;
+        u.items.push_back({wi.cmd, act ? MAV_FRAME_MISSION : MAV_FRAME_GLOBAL_RELATIVE_ALT_INT, wi.p1, wi.p2,
+                           (act || p.land) ? 0.0f : p.height_m, p.lat_deg, p.lon_deg});
+    }
+    begin_upload(std::move(u));
+}
+void GcsLink::upload_fence(const GeoFence& f) {
+    Upload u;  u.type = MAV_MISSION_TYPE_FENCE;
+    for (int k = 0; k < f.nzones; ++k) {
+        const FenceZone& z = f.zone[k];
+        for (int i = z.first; i < z.first + z.count; ++i)
+            u.items.push_back({z.keep_out ? MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION : MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION,
+                               MAV_FRAME_GLOBAL_INT, (float)z.count, 0, 0, f.lat[i], f.lon[i]});
+    }
+    begin_upload(std::move(u));
+}
+void GcsLink::upload_rally(const RallyList& r) {
+    Upload u;  u.type = MAV_MISSION_TYPE_RALLY;
+    for (int i = 0; i < r.n; ++i) u.items.push_back({MAV_CMD_NAV_RALLY_POINT, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT, 0, 0, 0, r.lat[i], r.lon[i]});
+    begin_upload(std::move(u));
+}
+void GcsLink::return_home()  { command(MAV_CMD_NAV_RETURN_TO_LAUNCH); }
+void GcsLink::release_load() { command(MAV_CMD_DO_GRIPPER, 1, 0); }
+void GcsLink::set_home(double lat, double lon) {
+    mavlink_message_t m;
+    mavlink_msg_command_int_pack_chan(MY_SYS, MY_COMP, CHAN, &m, (uint8_t)(st_.sysid ? st_.sysid : 1), MAV_COMP_ID_AUTOPILOT1,
+                                      MAV_FRAME_GLOBAL_INT, MAV_CMD_DO_SET_HOME, 0, 0, 0, 0, 0, 0,
+                                      (int32_t)std::lround(lat * 1e7), (int32_t)std::lround(lon * 1e7), 0);
+    send_msg(&m);
 }
 void GcsLink::download_mission() {
     tries_ = 0;  ms_.phase = MissionLink::Downloading;  ms_.items.clear();  tx_next_ = -1;  send_download_request(-1);
@@ -87,7 +123,7 @@ void GcsLink::download_mission() {
 void GcsLink::clear_mission() {
     mavlink_message_t m;
     mavlink_msg_mission_clear_all_pack_chan(MY_SYS, MY_COMP, CHAN, &m, (uint8_t)(st_.sysid ? st_.sysid : 1), MAV_COMP_ID_AUTOPILOT1, MAV_MISSION_TYPE_MISSION);
-    send_msg(&m);
+    send_msg(&m);  waiting_.clear();
 }
 void GcsLink::start_mission(int first) { command(MAV_CMD_MISSION_START, (float)first); }
 
@@ -97,6 +133,7 @@ void GcsLink::request_params() {
     mavlink_msg_param_request_list_pack_chan(MY_SYS, MY_COMP, CHAN, &m, (uint8_t)(st_.sysid ? st_.sysid : 1), MAV_COMP_ID_AUTOPILOT1);
     send_msg(&m);
 }
+void GcsLink::sim_pose(int what, float roll_deg, float pitch_deg) { command(MAV_CMD_USER_1, (float)what, roll_deg, pitch_deg); }
 void GcsLink::set_param(const std::string& name, float value) {
     char id[16] = {0};  std::strncpy(id, name.c_str(), 16);
     mavlink_message_t m;
@@ -187,8 +224,11 @@ void GcsLink::poll(uint64_t now_us) {
                 break; }
             case MAVLINK_MSG_ID_MISSION_ACK: {
                 mavlink_mission_ack_t a;  mavlink_msg_mission_ack_decode(&m, &a);
+                if (ms_.phase == MissionLink::Uploading && a.mission_type != up_type_) break;      // an old answer
                 if (ms_.phase == MissionLink::Downloading) ms_.items.clear();          // it refused to give us its list
                 ms_.phase = MissionLink::Idle;  ms_.last_result = a.type;  ++ms_.result_serial;
+                if (a.type != MAV_MISSION_ACCEPTED) waiting_.clear();
+                else if (!waiting_.empty()) { Upload u = std::move(waiting_.front());  waiting_.pop_front();  begin_upload(std::move(u)); }
                 break; }
             case MAVLINK_MSG_ID_MISSION_COUNT: {                           // the answer to "what is your mission?"
                 mavlink_mission_count_t c;  mavlink_msg_mission_count_decode(&m, &c);
@@ -200,7 +240,8 @@ void GcsLink::poll(uint64_t now_us) {
             case MAVLINK_MSG_ID_MISSION_ITEM_INT: {
                 mavlink_mission_item_int_t it;  mavlink_msg_mission_item_int_decode(&m, &it);
                 if (ms_.phase != MissionLink::Downloading || it.seq != (int)ms_.items.size()) break;
-                Waypoint w;  w.lat_deg = it.x * 1e-7;  w.lon_deg = it.y * 1e-7;  w.height_m = it.z;  w.hold_s = it.param1;  w.land = it.command == MAV_CMD_NAV_LAND;
+                Waypoint w;  wire::from_item({it.command, it.param1, it.param2}, w);
+                w.lat_deg = it.x * 1e-7;  w.lon_deg = it.y * 1e-7;  w.height_m = it.z;
                 ms_.items.push_back(w);  tries_ = 0;
                 if ((int)ms_.items.size() >= dl_count_) {
                     mavlink_message_t out;
@@ -217,7 +258,10 @@ void GcsLink::poll(uint64_t now_us) {
             case MAVLINK_MSG_ID_STATUSTEXT: {
                 mavlink_statustext_t t;  mavlink_msg_statustext_decode(&m, &t);
                 char buf[51] = {0};  std::memcpy(buf, t.text, 50);
-                log_.push_back(buf);  while (log_.size() > 50) log_.pop_front();  break; }
+                log_.push_back(buf);  while (log_.size() > 50) log_.pop_front();
+                char words[51] = {0};  std::memcpy(words, t.text, 50);
+                texts_.push_back({++text_serial_, t.severity, words});  if (texts_.size() > 20) texts_.erase(texts_.begin());
+                break; }
             case MAVLINK_MSG_ID_PARAM_VALUE: {
                 mavlink_param_value_t p;  mavlink_msg_param_value_decode(&m, &p);
                 char name[17] = {0};  std::memcpy(name, p.param_id, 16);

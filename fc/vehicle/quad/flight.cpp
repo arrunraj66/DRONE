@@ -7,6 +7,9 @@
 // turning rate; the rate controller holds that rate; the mixer turns the pushes into motor commands.
 void Flight::step(Hal& hal) {
     ImuSample imu = hal.read_imu();
+    // calibration (all zero and one until the ground station has measured something)
+    imu.gyro = imu.gyro - p_.gyro_off;
+    imu.accel = {(imu.accel.x - p_.acc_off.x) * p_.acc_scale.x, (imu.accel.y - p_.acc_off.y) * p_.acc_scale.y, (imu.accel.z - p_.acc_off.z) * p_.acc_scale.z};
     // Resting: motors off or only idling, and not being turned. (In the air the accelerometer is fooled by thrust.)
     const bool resting = (!armed_ || waiting_) && norm(imu.gyro) < 0.15;
     est_.update(imu, resting);
@@ -61,8 +64,9 @@ void Flight::step(Hal& hal) {
             else { land();  failsafe_text_ = "link lost, landing"; }
         }
         // Going home: over the launch point, land. (Any other command ends the trip home.)
-        if (rtl_ && !(pos_mode_ == PosMode::GoTo && pos_n_ == 0 && pos_e_ == 0)) rtl_ = false;
-        if (rtl_ && std::hypot(nav_.north_m(), nav_.east_m()) < p_.wp_radius) { rtl_ = false;  land(); }
+        if (rtl_ && !(pos_mode_ == PosMode::GoTo && pos_n_ == rtl_n_ && pos_e_ == rtl_e_)) rtl_ = false;
+        if (rtl_ && std::hypot(nav_.north_m() - rtl_n_, nav_.east_m() - rtl_e_) < p_.wp_radius) { rtl_ = false;  land(); }
+        fence_step();
         // Fence: leaving the circle or the height limit stops the drone where it is (once for each time it leaves).
         if (armed_ && nav_.healthy() && !rtl_ && mode_ != Mode::Landing) {
             const bool far = p_.fence_radius > 0 && std::hypot(nav_.north_m(), nav_.east_m()) > p_.fence_radius;
@@ -114,16 +118,19 @@ void Flight::step(Hal& hal) {
                 if (pos_mode_ == PosMode::Hold) { pos_n_ = nav_.north_m();  pos_e_ = nav_.east_m(); }
             }
             double an, ae;
+            PosParams pp = p_.pos;                       // a mission may ask for its own speed
+            if (mission_running_ && speed_mission_ > 0) pp.speed_max = speed_mission_;
+            pos_ctrl_.set_params(pp);
             pos_ctrl_.update(nav_.north_m(), nav_.east_m(), nav_.vel_n(), nav_.vel_e(), pos_n_, pos_e_, dt, an, ae);
             const double yaw = to_euler(attitude()).yaw;
             const double fwd = an * std::cos(yaw) + ae * std::sin(yaw);       // the push, split into nose-forward and to-the-right
             const double rgt = -an * std::sin(yaw) + ae * std::cos(yaw);
-            q_target_ = from_euler(std::atan(rgt / 9.80665), -std::atan(fwd / 9.80665), yaw_cmd_);    // nose DOWN = pitch minus = forward
+            q_target_ = from_euler(std::atan(rgt / 9.80665), -std::atan(fwd / 9.80665), yaw_fixed_ ? yaw_mission_ : yaw_cmd_);    // nose DOWN = pitch minus = forward
             attitude_mode_ = true;
             if (pos_mode_ == PosMode::GoTo && dist_to_target() < 0.5 && std::hypot(nav_.vel_n(), nav_.vel_e()) < 0.5) pos_mode_ = PosMode::Hold;
         } else if (pos_mode_ != PosMode::Off) {
             pos_ctrl_.reset();
-            q_target_ = from_euler(roll_cmd_, pitch_cmd_, yaw_cmd_);          // no GPS: just stay level as told
+            q_target_ = from_euler(roll_cmd_, pitch_cmd_, yaw_fixed_ ? yaw_mission_ : yaw_cmd_);          // no GPS: just stay level as told
         }
         pos_was_active_ = pos_now;
 
@@ -198,11 +205,27 @@ Flight::MissionStart Flight::start_mission(int first) {
     if (mission_.empty() || first < 0 || first >= (int)mission_.size()) return MissionStart::Empty;
     if (mode_ != Mode::Hold) return MissionStart::NotFlying;          // be in the air and holding a height first
     if (p_.arm_check > 0.5 && !compass_ok()) return MissionStart::BadCompass;
+    refresh_fence();
+    double pn = nav_.north_m(), pe = nav_.east_m();                     // walk the legs against the shapes
     for (const Waypoint& w : mission_) {
+        if (w.cmd == DoCmd::Jump) {                                     // the leg back to where it jumps
+            const int to = (int)w.arg;
+            for (int k = to; k >= 0 && k < mission_.size(); ++k) {
+                const Waypoint& t = mission_[k];
+                if (t.cmd != DoCmd::None || (t.lat_deg == 0 && t.lon_deg == 0)) continue;
+                double n, e;  nav_.to_local(t.lat_deg, t.lon_deg, n, e);
+                if (!local_.path_ok(pn, pe, n, e)) return MissionStart::OutsideFence;
+                break;
+            }
+        }
+        if (w.cmd != DoCmd::None) continue;
         double n, e;  nav_.to_local(w.lat_deg, w.lon_deg, n, e);
+        if (!(w.land && w.lat_deg == 0 && w.lon_deg == 0)) { if (!local_.path_ok(pn, pe, n, e)) return MissionStart::OutsideFence;  pn = n;  pe = e; }
         if (!(w.land && w.lat_deg == 0 && w.lon_deg == 0) && std::hypot(n, e) > 2000) return MissionStart::TooFar;
         if (!(w.land && w.lat_deg == 0 && w.lon_deg == 0) && ((p_.fence_radius > 0 && std::hypot(n, e) > p_.fence_radius) || (p_.fence_alt > 0 && w.height_m > p_.fence_alt))) return MissionStart::OutsideFence;
     }
+    for (auto& j : jumped_) j = 0;
+    speed_mission_ = 0;  yaw_fixed_ = false;
     mission_running_ = true;  mission_done_ = false;  mission_idx_ = first;  leg_started_ = false;  wait_s_ = 0;  auto_hold_ = false;
     return MissionStart::Ok;
 }
@@ -210,6 +233,17 @@ Flight::MissionStart Flight::start_mission(int first) {
 void Flight::run_mission(double dt) {
     if (!nav_.healthy()) return;                                      // no GPS: wait (the position code keeps it level)
     const Waypoint& w = mission_[mission_idx_];
+    if (w.cmd != DoCmd::None) {                                       // an action: do it now, move on (one item per step)
+        int next = mission_idx_ + 1;
+        if (w.cmd == DoCmd::Speed) speed_mission_ = std::clamp((double)w.arg, 0.5, 15.0);
+        if (w.cmd == DoCmd::Yaw) { yaw_mission_ = w.arg * 0.017453292519943295;  yaw_fixed_ = true; }
+        if (w.cmd == DoCmd::Release) release();
+        if (w.cmd == DoCmd::Jump && (int)w.arg >= 0 && (int)w.arg < mission_idx_ && jumped_[mission_idx_] < w.times) { ++jumped_[mission_idx_];  next = (int)w.arg; }
+        reached_seq_ = mission_idx_;  ++reached_serial_;  leg_started_ = false;
+        if (next >= mission_.size()) { mission_running_ = false;  mission_done_ = true; }
+        else mission_idx_ = next;
+        return;
+    }
     if (!leg_started_) {                                              // set the target once per leg
         double n, e;
         if (w.land && w.lat_deg == 0 && w.lon_deg == 0) { n = nav_.north_m();  e = nav_.east_m(); }       // "land right here"
@@ -265,4 +299,47 @@ const char* Flight::arm_check_text(ArmCheck c) {
         case ArmCheck::CompassOff: return "compass disagrees with the gyro (interference?)";
     }
     return "?";
+}
+
+// ---- home, rally points and shapes ----
+void Flight::refresh_fence() {
+    if (!local_stale_ || !nav_.ready()) return;
+    for (int i = 0; i < fence_.npts; ++i) nav_.to_local(fence_.lat[i], fence_.lon[i], local_.n[i], local_.e[i]);
+    for (int k = 0; k < fence_.nzones; ++k) local_.zone[k] = fence_.zone[k];
+    local_.nzones = fence_.nzones;  local_stale_ = false;
+    safe_n_ = nav_.north_m();  safe_e_ = nav_.east_m();
+}
+
+bool Flight::path_clear(double north_m, double east_m) {
+    refresh_fence();
+    return local_.path_ok(nav_.north_m(), nav_.east_m(), north_m, east_m);
+}
+
+bool Flight::return_home() {
+    if (!nav_.healthy()) return false;
+    double best = 1e18, bn = 0, be = 0;
+    auto consider = [&](double n, double e) {                  // the nearest place that can be reached in a straight line
+        const double d = std::hypot(n - nav_.north_m(), e - nav_.east_m());
+        if (d < best && path_clear(n, e)) { best = d;  bn = n;  be = e; }
+    };
+    consider(home_n_, home_e_);
+    for (int i = 0; i < rally_.n; ++i) { double n, e;  nav_.to_local(rally_.lat[i], rally_.lon[i], n, e);  consider(n, e); }
+    if (best > 1e17 || !go_to(bn, be)) return false;
+    rtl_n_ = bn;  rtl_e_ = be;  rtl_ = true;  return true;
+}
+
+// Flying towards a shape it must not cross: stop at the last good spot. It looks ahead by the distance needed to stop.
+void Flight::fence_step() {
+    refresh_fence();
+    if (local_.nzones == 0 || !nav_.healthy() || mode_ == Mode::Landing || height_m() < 0.5) return;
+    const double n = nav_.north_m(), e = nav_.east_m(), vn = nav_.vel_n(), ve = nav_.vel_e(), v = std::hypot(vn, ve);
+    const double ahead = 0.4 + v / 5.0;                        // seconds: reaction time plus braking at 2.5 m/s^2
+    const bool here = local_.allowed(n, e), there = local_.allowed(n + vn * ahead, e + ve * ahead);
+    if (here && there) {
+        safe_n_ = n;  safe_e_ = e;
+        if (v < 0.5) zone_out_ = false;
+    } else if (!zone_out_ && !rtl_) {
+        zone_out_ = true;  ++failsafe_serial_;  failsafe_text_ = "no-go fence, stopping";
+        pos_n_ = safe_n_;  pos_e_ = safe_e_;  pos_mode_ = PosMode::GoTo;  pos_ctrl_.reset();  auto_hold_ = false;  mission_running_ = false;
+    }
 }
