@@ -33,3 +33,21 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -j"$(nproc)" --output-on-failure
+
+  # The scripted UI tests (clicks, typing, the command palette, arming, failsafe) need a display. xvfb gives the runner a virtual one.
+  # Not verified on a hosted runner yet (it relies on software OpenGL), so a failure here is reported but does not block the other job.
+  ui-tests:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools, the viewer's libraries and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ make libglfw3-dev libgl1-mesa-dev xorg-dev xvfb libgl1-mesa-dri python3
+      - name: Build
+        run: |
+          cmake -S fc -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)" --target flight_viewer
+      - name: UI tests under a virtual display
+        run: xvfb-run -a -s "-screen 0 1400x900x24" ctest --test-dir build -R '^ui_' --output-on-failure

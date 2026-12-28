@@ -1,0 +1,57 @@
+# The command palette and the arming gate, driven by real Dear ImGui input events. Window 1280x800.
+# "# expect LABEL text" = the LOG line with that label must contain the text.   "# reject LABEL text" = must not contain it.
+30 log start
+# freeze the simulation at about one second: the GPS cannot have a fix yet, whatever the speed of this machine
+50 chord ctrl K
+55 text pause
+60 key Enter
+70 log paused
+# expect start page=0
+# expect start armed=0
+# expect paused palette=0
+100 chord ctrl K
+110 text arm
+115 log typed
+120 key Enter
+135 log arm_early
+# expect typed palette=1
+# expect arm_early armed=0
+# expect arm_early Arm refused
+# expect arm_early GPS
+# let the clock run until the GPS is up
+150 chord ctrl K
+155 text pause
+160 key Enter
+170 hold 9
+175 chord ctrl K
+180 text arm
+185 key Enter
+200 log arm_ready
+# expect arm_ready armed=1
+# expect arm_ready toast="Armed"
+210 chord ctrl K
+215 text disarm
+220 key Enter
+235 log disarmed
+# expect disarmed armed=0
+245 chord ctrl K
+250 text pid
+255 key Enter
+270 log pid_page
+# expect pid_page page=5
+280 chord ctrl K
+285 text bench
+290 key Enter
+305 log bench
+# expect bench bench=1
+315 chord ctrl K
+320 text zzzzqq
+325 key Enter
+335 log nomatch
+# a search with no match does not run anything and keeps the palette open
+# expect nomatch palette=1
+340 key Escape
+350 log esc
+# Esc closes the palette (and must not quit the viewer: this log line proves it is still running)
+# expect esc palette=0
+360 quit

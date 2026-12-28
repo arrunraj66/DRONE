@@ -53,6 +53,7 @@ inline Player& player() { static Player p;  return p; }
 // Plays the alarm unless it is already playing or played a moment ago. Returns true if a player was started.
 inline bool alarm(double now_s) {
     Player& pl = player();
+    if (std::getenv("DRONE_CUBE_SILENT_AUDIO")) return false;                   // tests: never make a sound
     if (pl.pid > 0) { int st = 0;  if (waitpid(pl.pid, &st, WNOHANG) != 0) pl.pid = 0; }        // 0 = still playing; anything else = finished (or already reaped elsewhere)
     if (pl.pid > 0 || now_s - pl.last < 2.5) return false;
     const std::string path = wav_path();

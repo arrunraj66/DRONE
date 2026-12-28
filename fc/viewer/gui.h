@@ -1,5 +1,6 @@
 // gui.h: the modern panels (Dear ImGui). Step 1: start it, load a real font, show one small panel.
 #pragma once
+#include <functional>
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cstdio>
@@ -158,10 +159,12 @@ inline bool init(GLFWwindow* win) {
     return true;
 }
 
+inline std::function<void()>& frame_hook() { static std::function<void()> h;  return h; }      // tests: feeds input to Dear ImGui (script.h)
 inline void frame_begin() {                      // call at the start of each frame's gui drawing
     win_alphas().clear();
     ImGui_ImplOpenGL2_NewFrame();
     ImGui_ImplGlfw_NewFrame();
+    if (frame_hook()) frame_hook()();
     ImGui::NewFrame();
 }
 

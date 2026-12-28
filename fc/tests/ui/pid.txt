@@ -1,0 +1,42 @@
+# The PID page: slider drag, right-click to restore, undo, redo, save / load / delete a profile. Window 1280x800.
+60 page 5
+100 log start
+# expect start roll_angle_p=5.000
+# expect start undo=0
+110 drag 317 384 460 384
+135 log dragged
+# expect dragged roll_angle_p=12.700
+# expect dragged undo=1
+150 rclick 413 384
+165 log restored
+# right-click on a changed slider puts the base value back, and that can be undone too
+# expect restored roll_angle_p=5.000
+# expect restored undo=2
+180 click 893 585
+195 log undone
+# expect undone roll_angle_p=12.700
+# expect undone redo=1
+210 click 950 585
+225 log redone
+# expect redone roll_angle_p=5.000
+# expect redone redo=0
+240 click 980 628
+250 text mytune
+262 click 1121 628
+275 log saved
+# expect saved profiles=1
+# expect saved active=mytune
+# expect saved toast="Saved profile mytune"
+290 drag 317 384 460 384
+315 log changed
+# expect changed roll_angle_p=12.700
+330 click 880 685
+345 log loaded
+# loading brings back what was saved (5.0), not what was on screen (12.7)
+# expect loaded roll_angle_p=5.000
+# expect loaded toast="Loaded profile mytune"
+360 click 1127 685
+375 log deleted
+# expect deleted profiles=0
+# expect deleted toast="Deleted profile mytune"
+380 quit

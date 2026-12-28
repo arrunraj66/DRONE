@@ -1,0 +1,29 @@
+# Link-loss failsafe, end to end: arm, take off, pretend the ground station went silent, and the drone must react.
+# Window 1280x800. Waits are in simulation seconds, so a slow machine gives the same result.
+30 hold 9
+35 chord ctrl K
+40 text arm
+45 key Enter
+60 log armed
+# expect armed armed=1
+# reject armed FAILSAFE
+65 chord ctrl K
+70 text take off
+75 key Enter
+80 hold 20
+85 log flying
+# up in the air, no failsafe yet, no alarm
+# expect flying armed=1
+# expect flying alarm=0
+# expect flying fs=""
+# reject flying mode=0
+95 chord ctrl K
+100 text simulated link
+105 key Enter
+110 hold 30
+115 log link_lost
+# the ground station has been silent for longer than link_fs_s (5 s): the flight code must have reacted, and the viewer must show it
+# expect link_lost alarm=1
+# expect link_lost toast="FAILSAFE
+# expect link_lost fs="link lost
+120 quit

@@ -13,7 +13,7 @@ A quadcopter flight controller written from scratch, together with everything ar
 | Flight viewer | `fc/viewer` | `flight_viewer`: OpenGL scene and a Dear ImGui interface with pages for FLIGHT, VEHICLE, WORLD, SENSORS, PID, KALMAN, HITL and HELP. |
 | Ground station | `fc/gcs` | `gcs`: MAVLink ground station (DATA, PLAN, SETUP, CONFIG, LINK). |
 | Firmware | `fc/firmware` | STM32H753 builds of the same flight code, including the HITL build. |
-| Tests | `fc/tests` | 94 tests run by `ctest`. |
+| Tests | `fc/tests` | 97 tests run by `ctest`; 3 of them drive the viewer's interface with scripted clicks and need a display (they skip without one). |
 
 ## Build and run
 
@@ -50,7 +50,7 @@ Warnings are errors. GitHub Actions builds Debug and Release and runs all tests 
 
 * **Command palette** (`Ctrl+K`): type a few letters to go to a page, arm, take off, land, restart, change the accent colour and more.
 * **Flight logs.** Every run longer than 2 seconds is saved when it ends (the newest 40 are kept). On WORLD, PLAY tab, pick one to replay it. Run statistics (max height, range, speed) are shown.
-* **PID profiles.** Save, load and delete named sets of gains. A sliders's amber bar shows it differs from the base; right-click puts that one back; Undo and Redo step through your edits.
+* **PID profiles.** Save, load and delete named sets of gains. A slider's amber bar shows it differs from the base; right-click puts that one back; Undo and Redo step through your edits.
 * **Look.** Six accent colours, panel opacity, shadows and animations on the HELP page. Saved between runs.
 * **Window.** Minimum size 1200 x 720. `F11` toggles fullscreen.
 
@@ -88,6 +88,8 @@ fc/libs           shared helpers         fc/firmware   board builds
 fc/config         vehicle, sensors, world, parts       fc/tests      tests
 ```
 
-## Testing the viewer without a mouse
+## Testing the viewer without a person
 
-The viewer has a few environment variables for scripted screenshots: `VIEWER_SHOT=file.ppm` (save a picture and quit), `VIEWER_PAGE=n`, `VIEWER_SUB=n`, `VIEWER_SIZE=WxH`, `VIEWER_FRAMES=n`, `VIEWER_PALETTE=text`.
+`VIEWER_SCRIPT=file.txt` runs a script of clicks, drags, key presses and typed text, one line per frame, and prints the viewer's state with `log` lines (see `fc/viewer/script.h`). The events go into Dear ImGui's own input queue, inside the program: nothing is sent to the desktop, so a test can never press keys in another window. `fc/tests/ui/*.txt` are scripts with `# expect` lines, run by `fc/tests/run_ui_test.py` as `ui_palette`, `ui_pid` and `ui_failsafe`. They use a private HOME, so your settings, profiles and logs are untouched. Without a display they skip; on a machine with no screen run `xvfb-run -a ctest -R ui_`.
+
+Scripted screenshots: `VIEWER_SHOT=file.ppm` (save a picture and quit), `VIEWER_PAGE=n`, `VIEWER_SUB=n`, `VIEWER_SIZE=WxH`, `VIEWER_FRAMES=n`, `VIEWER_PALETTE=text`.

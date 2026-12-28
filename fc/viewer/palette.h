@@ -51,18 +51,23 @@ inline bool palette_draw(Palette& p, const std::vector<Command>& cmds, float W, 
 
     const float sc = fonts().scale, w = 520 * sc;
     // dim everything behind: a see-through full-screen window, put in front of the pages but under the palette
+    // Windows are put in front only on the frame the palette opens. Doing it every frame would take the focus away from the
+    // text box each time, and nothing could be typed. The dim window takes the clicks, so the pages behind cannot be pressed.
+    const bool opening = p.focus;
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(W, H));
-    ImGui::SetNextWindowFocus();
+    if (opening) ImGui::SetNextWindowFocus();
     ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 4, 8, 150));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
-    ImGui::Begin("##dim", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+    bool clicked_outside = false;
+    ImGui::Begin("##dim", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing);
+    clicked_outside = ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     ImGui::SetNextWindowPos(ImVec2(W / 2, H * 0.2f), ImGuiCond_Always, ImVec2(0.5f, 0));
     ImGui::SetNextWindowSize(ImVec2(w, 0));
-    ImGui::SetNextWindowFocus();
+    if (opening) ImGui::SetNextWindowFocus();
     ImGuiWindowFlags f = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
     bool run = false;
     if (ImGui::Begin("##palette", nullptr, f)) {
@@ -87,6 +92,7 @@ inline bool palette_draw(Palette& p, const std::vector<Command>& cmds, float W, 
         else if (n > shown) ImGui::TextDisabled("+ %d more: keep typing", n - shown);
         ImGui::End();
     }
+    if (clicked_outside && !run) { p.open = false;  return false; }
     if (run && n) {
         const Command& c = cmds[hits[p.sel].idx];
         if (!c.enabled || c.enabled()) {

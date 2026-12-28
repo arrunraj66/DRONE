@@ -406,3 +406,15 @@ quad_test(test_batch2 hal_sim flight mavlink_link)   # mission actions, rally po
 
 quad_test(test_batch3 hal_sim flight mavlink_link)   # KML, log compare, call-outs, calibration, the board as autopilot
 target_include_directories(test_batch3 PRIVATE firmware)
+
+# ---- UI tests: the viewer is driven by a script of clicks and keys (viewer/script.h) and its state is checked (tests/ui/*.txt).
+# They need a display; without one they report SKIPPED (exit code 77). Under xvfb-run they run on a machine with no screen.
+if(TARGET flight_viewer)
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_FOUND)
+    foreach(scn palette pid failsafe)
+      add_test(NAME ui_${scn} COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/run_ui_test.py $<TARGET_FILE:flight_viewer> ${CMAKE_SOURCE_DIR}/tests/ui/${scn}.txt)
+      set_tests_properties(ui_${scn} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 300)
+    endforeach()
+  endif()
+endif()
