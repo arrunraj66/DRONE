@@ -86,7 +86,9 @@ inline void settings_load() {                     // a missing or damaged file j
 enum class Level { Info, Ok, Warn, Error };
 struct Toast { std::string text;  Level level;  double born;  double life; };
 inline std::vector<Toast>& toasts() { static std::vector<Toast> t;  return t; }
+inline std::string& last_toast_text() { static std::string s;  return s; }      // the newest message ever raised, even after it faded (tests read it)
 inline void toast(const std::string& text, Level level = Level::Info) {
+    last_toast_text() = text;
     std::vector<Toast>& t = toasts();
     if (!t.empty() && t.back().text == text && ImGui::GetTime() - t.back().born < 1.0) return;      // the same message twice in a row: once is enough
     t.push_back({text, level, ImGui::GetTime(), level == Level::Error ? 6.0 : level == Level::Warn ? 4.5 : 3.2});

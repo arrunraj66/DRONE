@@ -5,6 +5,7 @@
 //     200 log after_arm         print "LOG after_arm <state>" on stdout (the viewer says what its state is)
 //     50  page 5                jump to a page (no slide)
 //     80  hold 8                wait until the simulation clock says 8 s (slow machines: same result)
+//     90  until alarm=1         wait until the state line contains that text (for things whose timing depends on the machine)
 //     300 quit                  leave the program
 // The events go into Dear ImGui's own input queue (the same one the mouse and keyboard feed), inside this program.
 // Nothing is sent to the desktop, so a script cannot press keys or move the pointer in any other window.
@@ -29,6 +30,7 @@ struct Script {
     std::function<std::string()> state;
     std::function<double()> sim_time;            // "hold T": the script waits (its frame count stops) until the simulation clock reaches T seconds
     double hold_until = 0;
+    std::string until_text;  int until_frames = 0;       // "until TEXT": wait until the state line contains TEXT (gives up after 6000 frames, then the next check fails)
     std::function<void(int)> go_page;           // "page N": jump to page N with no slide
 
     bool load(const char* path) {
@@ -81,8 +83,12 @@ struct Script {
     float mx = -FLT_MAX, my = -FLT_MAX;                      // where the scripted pointer is (nowhere until the script moves it)
     void step() {
         ImGuiIO& io = ImGui::GetIO();
-        const bool waiting = hold_until > 0 && sim_time && sim_time() < hold_until;
+        bool waiting = hold_until > 0 && sim_time && sim_time() < hold_until;
         if (!waiting) hold_until = 0;
+        if (!until_text.empty()) {
+            if ((state && state().find(until_text) != std::string::npos) || ++until_frames > 6000) until_text.clear();
+            else waiting = true;
+        }
         {   // the backend has just queued the REAL pointer position and buttons: drop them, only the script moves the pointer in a test
             ImGuiContext& g = *ImGui::GetCurrentContext();
             for (int i = g.InputEventsQueue.Size - 1; i >= 0; --i) {
@@ -99,6 +105,7 @@ struct Script {
             else if (e.what == "keydown" || e.what == "keyup") { const ImGuiKey k = key_of(e.a[0]);  if (k != ImGuiKey_None) io.AddKeyEvent(k, e.what == "keydown"); }
             else if (e.what == "text") io.AddInputCharactersUTF8(e.a[0].c_str());
             else if (e.what == "log") std::printf("LOG %s %s\n", e.a.empty() ? "" : e.a[0].c_str(), state ? state().c_str() : "");
+            else if (e.what == "until" && !e.a.empty()) { until_text.clear();  for (size_t i = 0; i < e.a.size(); ++i) until_text += (i ? " " : "") + e.a[i];  until_frames = 0; }
             else if (e.what == "hold" && !e.a.empty()) hold_until = std::atof(e.a[0].c_str());
             else if (e.what == "page" && go_page && !e.a.empty()) go_page(std::atoi(e.a[0].c_str()));
             else if (e.what == "quit") quit = true;

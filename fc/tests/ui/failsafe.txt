@@ -20,7 +20,7 @@
 95 chord ctrl K
 100 text simulated link
 105 key Enter
-110 hold 27
+110 until alarm=1
 115 log link_lost
 # the ground station has been silent for longer than link_fs_s (5 s): the flight code must have reacted, and the viewer must show it
 # expect link_lost alarm=1

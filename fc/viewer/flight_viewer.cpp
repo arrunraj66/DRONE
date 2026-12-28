@@ -379,11 +379,11 @@ int main(int argc, char** argv) {
         if (!script.load(sp)) std::fprintf(stderr, "VIEWER_SCRIPT: cannot read %s\n", sp);
         script.state = [&] {
             char b[400];
-            const gui::Toast* t = gui::toasts().empty() ? nullptr : &gui::toasts().back();
+            const std::string& lt = gui::last_toast_text();
             std::snprintf(b, sizeof b, "page=%d armed=%d bench=%d link_lost=%d roll_angle_p=%.3f roll_rate_p=%.4f pitch_rate_p=%.4f undo=%d redo=%d profiles=%d active=%s palette=%d mouse=%.0f,%.0f,%d active_id=%u mode=%d height=%.1f returning=%d alarm=%d fs=\"%s\" toast=\"%s\"",
                           pager.cur, flight->armed() ? 1 : 0, gui::safety().bench ? 1 : 0, gui::safety().link_lost ? 1 : 0, flight->params().att.roll_angle_p,
                           flight->params().rate.roll_rate_p, flight->params().rate.pitch_rate_p, (int)pid.undo.size(), (int)pid.redo.size(), (int)pid.plist.size(),
-                          pid.active.c_str(), palette.open ? 1 : 0, ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y, ImGui::GetIO().MouseDown[0] ? 1 : 0, (unsigned)ImGui::GetActiveID(), (int)flight->mode(), flight->height_m(), flight->returning_home() ? 1 : 0, gui::safety().alarm > 0.01f ? 1 : 0, flight->failsafe_text() ? flight->failsafe_text() : "", t ? t->text.c_str() : "");
+                          pid.active.c_str(), palette.open ? 1 : 0, ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y, ImGui::GetIO().MouseDown[0] ? 1 : 0, (unsigned)ImGui::GetActiveID(), (int)flight->mode(), flight->height_m(), flight->returning_home() ? 1 : 0, gui::safety().alarm > 0.01f ? 1 : 0, flight->failsafe_text() ? flight->failsafe_text() : "", lt.c_str());
             return std::string(b);
         };
         script.sim_time = [&] { return sim_time; };
