@@ -5,7 +5,9 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include "flight_log.h"
 #include "ground.h"
+#include "ui_kit.h"
 #include "gui.h"
 #include "hd_scene.h"
 #include "play_logic.h"
@@ -25,7 +27,7 @@ struct PlayUi {
     // gamepad
     bool pad = false;  std::string pad_name;  double pad_throttle = 0;  play::PadGate pad_gate;
     // replay
-    play::Recorder rec;  bool replaying = false, playing = false;  float replay_t = 0, replay_speed = 1;  std::string save_note;
+    play::Recorder rec;  size_t saved_len = 0;  std::string last_log, loaded_log;  std::vector<flog::Entry> logs;  bool logs_dirty = true;  bool replaying = false, playing = false;  float replay_t = 0, replay_speed = 1;  std::string save_note;
     // eyes
     bool lidar_on = false, range_on = false, cam_on = false;  float cam_tilt = -10, cam_fov = 75;
     static constexpr int BEAMS = 90;
@@ -66,7 +68,15 @@ struct PlayUi {
         for (int i = 0; i < 4; ++i) sim.set_health(i, health[i] / 100.0);
         sim.set_ground(hills_on ? &ground : nullptr);
     }
+    void autosave(bool notify = true) {
+        if (replaying || rec.f.empty() || saved_len == rec.f.size()) return;
+        const std::string n = flog::autosave(rec.f);
+        saved_len = rec.f.size();
+        if (!n.empty()) { last_log = n;  logs_dirty = true;  if (notify) gui::toast("Flight saved: " + n, gui::Level::Ok); }
+    }
+    ~PlayUi() { autosave(false); }
     void after_tick(const QuadState& s, double t) {
+        if (!rec.f.empty() && t < rec.last) { autosave();  saved_len = 0; }       // the run is over (restart): keep it before it is cleared
         rec.add(t, s.pos, s.q, s.motor_w.data());
         if (gates_on) course.step(s.pos, t);
         if (t < 0.05) course.reset();
@@ -169,6 +179,7 @@ struct PlayUi {
             heading("REPLAY");  ImGui::Separator();
             if (!replaying) {
                 ImGui::Text("recorded %.0f s", rec.to() - rec.from());
+                if (!rec.f.empty()) { const flog::Stats st = flog::stats(rec.f);  ImGui::TextDisabled("max height %.1f m, max range %.0f m, max speed %.1f m/s", st.max_height, st.max_range, st.max_speed); }
                 if (ImGui::Button("Watch the replay", ImVec2(-FLT_MIN, 0)) && !rec.f.empty()) { replaying = true;  playing = true;  replay_t = (float)rec.from(); }
             } else {
                 ImGui::SetNextItemWidth(-FLT_MIN);  ImGui::SliderFloat("##t", &replay_t, (float)rec.from(), (float)rec.to(), "time %.1f s");
@@ -183,6 +194,23 @@ struct PlayUi {
                 save_note = out ? "saved flight_record.csv in the folder you started from" : "could not write the file";
             }
             if (!save_note.empty()) ImGui::TextColored(k.green, "%s", save_note.c_str());
+            heading("FLIGHT LOGS");  ImGui::Separator();
+            ImGui::TextDisabled("every run is kept when it ends (newest 40)");
+            if (logs_dirty) { logs = flog::list();  logs_dirty = false; }
+            if (logs.empty()) ImGui::TextDisabled("no saved flights yet: fly for 2 s or more, then restart");
+            ImGui::BeginChild("##logs", ImVec2(-FLT_MIN, 130 * fonts().scale), true);
+            for (const flog::Entry& e : logs) {
+                char label[96];  std::snprintf(label, sizeof label, "%s  (%.0f KB)", e.name.c_str(), e.bytes / 1024.0);
+                if (ImGui::Selectable(label, e.name == loaded_log)) {
+                    std::vector<play::Frame> v;
+                    if (flog::read_csv(e.path, v)) { rec.f = std::move(v);  rec.last = rec.f.back().t;  loaded_log = e.name;  saved_len = rec.f.size();  replaying = true;  playing = true;  replay_t = (float)rec.from();
+                                                     gui::toast("Loaded " + e.name, gui::Level::Info); }
+                    else gui::toast("Could not read " + e.name, gui::Level::Error);
+                }
+            }
+            ImGui::EndChild();
+            if (ImGui::Button("Refresh", ImVec2(80, 0))) logs_dirty = true;
+            ImGui::SameLine();  ImGui::TextDisabled("~/.local/share/drone_cube/logs");
             heading("GAMEPAD");  ImGui::Separator();
             ImGui::PushTextWrapPos(0);
             if (pad) ImGui::TextColored(k.green, "%s", pad_name.c_str());

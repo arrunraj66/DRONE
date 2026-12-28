@@ -852,6 +852,7 @@ int main(int argc, char** argv) {
         if (const char* shot = std::getenv("VIEWER_SHOT")) {      // test helper: VIEWER_SHOT=file.ppm saves one picture and quits.
             static int frames = 0;                                  // VIEWER_PAGE=n starts on page n; VIEWER_GO=n moves to page n at frame 100 (the picture then shows the move)
             const char* go = std::getenv("VIEWER_GO");
+            if (frames == 0 && std::getenv("VIEWER_SUB")) { sub_world = sub_vehicle = std::atoi(std::getenv("VIEWER_SUB")); }
             if (frames == 0 && std::getenv("VIEWER_PAGE")) { pager.cur = std::atoi(std::getenv("VIEWER_PAGE"));  pager.underline_x = -1; }
             if (go && frames == 100) pager.go(std::atoi(go));
             if (std::getenv("VIEWER_TOAST") && frames == 120) { gui::toast("Vehicle change refused: thrust below weight", gui::Level::Error);  gui::toast("Board connected: it is flying the drone", gui::Level::Ok); }
