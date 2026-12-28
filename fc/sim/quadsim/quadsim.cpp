@@ -132,6 +132,7 @@ QuadState deriv(const QuadParams& p, const QuadState& s, const std::array<double
     // not the speed over the ground. Standing still in a 10 m/s wind feels exactly like flying at 10 m/s.
     const Vec3 v_air = s.vel - wind;
     QuadState d;
+    d.charge_ah = 0;                    // a rate of change: zero unless the battery below sets it (the default -1 of a state means "pack not started")
     Vec3 force_body{0, 0, 0}, torque{0, 0, 0};
     double total_thrust = 0;
     // The propeller as a disc (piece 32). A propeller works by throwing air downwards. The push it gives is

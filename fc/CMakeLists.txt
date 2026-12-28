@@ -51,6 +51,7 @@ quad_test(test_scenery quadsim)                 # piece L2: OpenStreetMap scener
 quad_test(test_arm_lab)                          # piece L3: arm formulas
 quad_test(test_vibration hal_sim flight)        # piece L3b: motor shaking
 quad_test(test_play quadsim)                     # pieces L4 to L7
+quad_test(test_battery_idle quadsim)
 quad_test(test_flight_log)
 target_include_directories(test_flight_log PRIVATE viewer)
 quad_test(test_profiles)

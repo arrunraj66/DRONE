@@ -885,7 +885,7 @@ int main(int argc, char** argv) {
             if (armed_now != was_armed) gui::toast(armed_now ? "Armed" : "Disarmed", armed_now ? gui::Level::Warn : gui::Level::Info);
             if (simbar.clock.paused != was_paused) gui::toast(simbar.clock.paused ? "Simulation paused" : "Simulation running", gui::Level::Info);
             was_linked = linked;  was_armed = armed_now;  was_paused = simbar.clock.paused;
-            gui::safety().batt_pct = qp.battery.capacity_ah > 0 ? 100.0 * std::max(0.0, s.charge_ah) / qp.battery.capacity_ah : -1;
+            gui::safety().batt_pct = qp.battery.on() ? 100.0 * std::max(0.0, s.charge_ah) / qp.battery.capacity_ah : -1;         // only a real (switched on) pack
             gui::safety_tick(*flight, (float)std::min(dt, 0.1));
             gui::alarm_overlay(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
             gui::palette_draw(palette, commands, ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
