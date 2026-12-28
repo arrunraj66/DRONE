@@ -53,6 +53,8 @@ quad_test(test_vibration hal_sim flight)        # piece L3b: motor shaking
 quad_test(test_play quadsim)                     # pieces L4 to L7
 quad_test(test_flight_log)
 target_include_directories(test_flight_log PRIVATE viewer)
+quad_test(test_profiles)
+target_include_directories(test_profiles PRIVATE viewer)
 quad_test(test_prop quadsim)
 quad_test(test_battery quadsim)
 quad_test(test_wind quadsim)

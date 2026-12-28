@@ -9,6 +9,8 @@
 #include "flight.h"
 #include "gui.h"
 #include "implot.h"
+#include "profiles.h"
+#include "ui_kit.h"
 #include "step_metrics.h"
 
 namespace gui {
@@ -32,6 +34,10 @@ struct PidUi {
     int tick = 0;
     std::vector<PidPt> pts;
     bool have_metrics = false;  StepMetrics metrics;  int m_axis = 0;  double m_deg = 0;
+    // gains: what they were at the start (or when a profile was loaded), undo and redo, saved profiles
+    profiles::Gains base, drag_start;  bool have_base = false;
+    std::vector<profiles::Gains> undo, redo;
+    char name[40] = "";  std::vector<std::string> plist;  bool plist_dirty = true;  std::string active;
 };
 
 // Called every frame before the flight code runs: while a step is on, it takes over roll or pitch from the keys.
@@ -77,9 +83,30 @@ inline bool pid_slider(const char* id, double& v, float lo, float hi, const char
 }
 
 // The gains. `p` is a copy of the flight code's parameters; returns true when something changed (the caller hands it back).
+// An amber bar on a slider means "different from the base" (the gains at the start, or the profile last loaded).
+// Right-click a slider to put that one gain back. UNDO and REDO step through your edits.
 inline bool pid_tune_panel(PidUi& u, Params& p) {
     const Colours& k = col();
     bool ch = false;
+    using profiles::Gains;
+    if (!u.have_base) { u.base = Gains{p.rate, p.att};  u.have_base = true; }
+    auto now = [&] { return Gains{p.rate, p.att}; };
+    auto put = [&](const Gains& g) { p.rate = g.rate;  p.att = g.att;  ch = true; };
+    auto remember = [&](const Gains& before) { u.undo.push_back(before);  if (u.undo.size() > 100) u.undo.erase(u.undo.begin());  u.redo.clear(); };
+    // one gain: the slider, the changed-marker, right-click to restore. `twin` follows it (pitch follows roll).
+    auto sl = [&](const char* id, double& v, float lo, float hi, const char* fmt, double base, double* twin = nullptr) {
+        const Gains before = now();
+        bool c = pid_slider(id, v, lo, hi, fmt);
+        if (ImGui::IsItemActivated()) u.drag_start = before;
+        if (ImGui::IsItemDeactivatedAfterEdit()) remember(u.drag_start);
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        const bool differs = std::fabs(v - base) > 1e-9;
+        if (differs) ImGui::GetWindowDrawList()->AddRectFilled(a, ImVec2(a.x + 3 * fonts().scale, b.y), ImGui::GetColorU32(k.amber));
+        if (ImGui::IsItemHovered() && differs) ImGui::SetTooltip("base value %.3f   (right-click: put it back)", base);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && differs) { remember(before);  v = base;  c = true; }
+        if (c && twin) *twin = v;
+        if (c) ch = true;
+    };
     panel_begin("PID", ImVec2(24, top_margin()), ImVec2(0, 0), 400);
     ImGui::TextColored(k.amber, "STEP TEST");
     ImGui::RadioButton("roll", &u.axis, 0);  ImGui::SameLine();  ImGui::RadioButton("pitch", &u.axis, 1);
@@ -89,23 +116,66 @@ inline bool pid_tune_panel(PidUi& u, Params& p) {
     ImGui::SliderFloat("##sh", &u.hold_s, 0.5f, 3.0f, "hold it for  %.1f s");
     if (ImGui::Button(u.running ? "running..." : "Run the step", ImVec2(150 * fonts().scale, 0)) && !u.running) u.pending = true;
     ImGui::SameLine();
-    if (ImGui::Button("Reset gains")) { p.rate = RateParams{};  p.att = AttitudeParams{};  ch = true; }
+    if (ImGui::Button("Reset gains")) { remember(now());  put(Gains{});  }
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("SPACE puts the drone back to hover 3 m up. Your keys are ignored while a step runs.");
     ImGui::Separator();
     ImGui::TextColored(k.amber, "ANGLE LOOP");
     ImGui::TextDisabled("wanted turning rate = P x angle error");
-    if (pid_slider("##aP", p.att.roll_angle_p, 0.5f, 20, "roll and pitch angle P  %.1f")) { ch = true;  p.att.pitch_angle_p = p.att.roll_angle_p; }
-    if (pid_slider("##ayp", p.att.yaw_angle_p, 0.5f, 10, "yaw angle P  %.1f")) ch = true;
+    sl("##aP", p.att.roll_angle_p, 0.5f, 20, "roll and pitch angle P  %.1f", u.base.att.roll_angle_p, &p.att.pitch_angle_p);
+    sl("##ayp", p.att.yaw_angle_p, 0.5f, 10, "yaw angle P  %.1f", u.base.att.yaw_angle_p);
     ImGui::Separator();
     ImGui::TextColored(k.amber, "RATE LOOP");
     ImGui::TextDisabled("push = P x rate error + I x the error added up");
-    if (pid_slider("##rP", p.rate.roll_rate_p, 0, 0.2f, "roll and pitch rate P  %.3f")) { ch = true;  p.rate.pitch_rate_p = p.rate.roll_rate_p; }
-    if (pid_slider("##rI", p.rate.roll_rate_i, 0, 0.4f, "roll and pitch rate I  %.3f")) { ch = true;  p.rate.pitch_rate_i = p.rate.roll_rate_i; }
-    if (pid_slider("##ryp", p.rate.yaw_rate_p, 0, 0.8f, "yaw rate P  %.3f")) ch = true;
-    if (pid_slider("##ryi", p.rate.yaw_rate_i, 0, 0.8f, "yaw rate I  %.3f")) ch = true;
-    if (pid_slider("##ril", p.rate.i_limit, 0.01f, 0.4f, "I limit  %.2f")) ch = true;
+    sl("##rP", p.rate.roll_rate_p, 0, 0.2f, "roll and pitch rate P  %.3f", u.base.rate.roll_rate_p, &p.rate.pitch_rate_p);
+    sl("##rI", p.rate.roll_rate_i, 0, 0.4f, "roll and pitch rate I  %.3f", u.base.rate.roll_rate_i, &p.rate.pitch_rate_i);
+    sl("##ryp", p.rate.yaw_rate_p, 0, 0.8f, "yaw rate P  %.3f", u.base.rate.yaw_rate_p);
+    sl("##ryi", p.rate.yaw_rate_i, 0, 0.8f, "yaw rate I  %.3f", u.base.rate.yaw_rate_i);
+    sl("##ril", p.rate.i_limit, 0.01f, 0.4f, "I limit  %.2f", u.base.rate.i_limit);
     ImGui::PopTextWrapPos();
+    ImGui::End();
+    // the second panel: undo / redo and the saved profiles
+    const ImVec2 DS = ImGui::GetIO().DisplaySize;
+    panel_begin("GAIN PROFILES", ImVec2(DS.x - 24, DS.y - 84 * fonts().scale), ImVec2(1, 1), 400);
+    // undo / redo
+    ImGui::BeginDisabled(u.undo.empty());
+    if (ImGui::Button("Undo")) { u.redo.push_back(now());  const Gains g = u.undo.back();  u.undo.pop_back();  put(g); }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(u.redo.empty());
+    if (ImGui::Button("Redo")) { u.undo.push_back(now());  const Gains g = u.redo.back();  u.redo.pop_back();  put(g); }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const bool dirty = !profiles::same(now(), u.base);
+    if (dirty) { ImGui::TextColored(k.amber, "changed from %s", u.active.empty() ? "the start" : u.active.c_str()); }
+    else ImGui::TextDisabled("same as %s", u.active.empty() ? "the start" : u.active.c_str());
+    ImGui::Separator();
+    // profiles
+    if (u.plist_dirty) { u.plist = profiles::list();  u.plist_dirty = false; }
+    ImGui::SetNextItemWidth(220 * fonts().scale);
+    ImGui::InputTextWithHint("##pname", "name for these gains", u.name, sizeof u.name);
+    ImGui::SameLine();
+    if (ImGui::Button("Save")) {
+        const std::string n = profiles::clean_name(u.name);
+        if (n.empty()) toast("Type a name first (letters, digits, - and _)", Level::Warn);
+        else if (profiles::save(n, now())) { u.base = now();  u.active = n;  u.plist_dirty = true;  toast("Saved profile " + n, Level::Ok); }
+        else toast("Could not save the profile", Level::Error);
+    }
+    if (u.plist.empty()) ImGui::TextDisabled("no saved profiles yet");
+    ImGui::BeginChild("##plist", ImVec2(-FLT_MIN, std::min(3.0f, (float)std::max<size_t>(1, u.plist.size())) * 30 * fonts().scale));
+    for (const std::string& n : u.plist) {
+        ImGui::PushID(n.c_str());
+        const bool on = n == u.active;
+        if (ImGui::Selectable(n.c_str(), on, 0, ImVec2(220 * fonts().scale, 0))) {
+            Gains g = now();
+            if (profiles::load(n, g)) { remember(now());  put(g);  u.base = g;  u.active = n;  toast("Loaded profile " + n, Level::Info); }
+            else toast("Could not read profile " + n, Level::Error);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Delete")) { profiles::remove(n);  u.plist_dirty = true;  if (u.active == n) u.active.clear();  toast("Deleted profile " + n, Level::Info); }
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
     ImGui::End();
     return ch;
 }
