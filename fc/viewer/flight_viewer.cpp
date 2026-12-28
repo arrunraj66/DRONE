@@ -131,8 +131,11 @@ int main(int argc, char** argv) {
     };
 
     if (!glfwInit()) { std::fprintf(stderr, "cannot start GLFW\n"); return 1; }
-    GLFWwindow* win = glfwCreateWindow(1280, 800, "flight viewer", nullptr, nullptr);
+    int win_w = 1280, win_h = 800;
+    if (const char* sz = std::getenv("VIEWER_SIZE")) { int a = 0, b = 0;  if (std::sscanf(sz, "%dx%d", &a, &b) == 2 && a >= 1200 && b >= 720) { win_w = a;  win_h = b; } }     // test helper: VIEWER_SIZE=1200x720
+    GLFWwindow* win = glfwCreateWindow(win_w, win_h, "DRONE//CUBE flight viewer", nullptr, nullptr);
     if (!win) { std::fprintf(stderr, "cannot open window\n"); glfwTerminate(); return 1; }
+    glfwSetWindowSizeLimits(win, 1200, 720, GLFW_DONT_CARE, GLFW_DONT_CARE);       // smaller than this the panels would overlap
     glfwMakeContextCurrent(win);
     glfwSwapInterval(1);
     glEnable(GL_DEPTH_TEST);
@@ -330,6 +333,14 @@ int main(int argc, char** argv) {
     };
     auto held = [&](int key) { return !ImGui::GetIO().WantTextInput && glfwGetKey(win, key) == GLFW_PRESS; };
 
+    auto toggle_fullscreen = [&win] {                  // F11
+        static int sx = 0, sy = 0, sw = 1280, sh = 800;
+        if (glfwGetWindowMonitor(win)) { glfwSetWindowMonitor(win, nullptr, sx, sy, sw, sh, 0);  return; }
+        glfwGetWindowPos(win, &sx, &sy);  glfwGetWindowSize(win, &sw, &sh);
+        GLFWmonitor* m = glfwGetPrimaryMonitor();
+        const GLFWvidmode* vm = m ? glfwGetVideoMode(m) : nullptr;
+        if (vm) glfwSetWindowMonitor(win, m, 0, 0, vm->width, vm->height, vm->refreshRate);
+    };
     // The command palette (Ctrl+K): everything that can be done, by name.
     gui::Palette palette;
     std::vector<gui::Command> commands;
@@ -352,6 +363,7 @@ int main(int argc, char** argv) {
         commands.push_back({"Return home", "", [&] { if (!flight->return_home()) gui::toast("Cannot return home yet (no GPS fix)", gui::Level::Warn); }, [&] { return flight->armed(); }});
         commands.push_back({"Toggle bench mode (arm without checks)", "", [&] { gui::safety().bench = !gui::safety().bench;  gui::toast(gui::safety().bench ? "Bench mode on: arming is not blocked" : "Bench mode off", gui::Level::Warn); }, {}});
         commands.push_back({"Toggle simulated link loss", "", [&] { gui::safety().link_lost = !gui::safety().link_lost; }, {}});
+        commands.push_back({"Toggle fullscreen", "F11", toggle_fullscreen, {}});
         commands.push_back({"Toggle heads-up display", "", [&] { show_hud = !show_hud; }, {}});
         commands.push_back({"Toggle animations", "", [&] { gui::settings().motion = !gui::settings().motion;  gui::settings_save(); }, {}});
         int na = 0;
@@ -383,6 +395,7 @@ int main(int argc, char** argv) {
             show_hud = hud_mode == 1 || (hud_mode == 0 && hud_woken);
             if (pressed_once(GLFW_KEY_F3)) neon_scene = !neon_scene;
             if (pressed_once(GLFW_KEY_F4)) gui::rail_open() = !gui::rail_open();
+            if (pressed_once(GLFW_KEY_F11)) toggle_fullscreen();
             {   // moving between the pages
                 const bool shift = glfwGetKey(win, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(win, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
                 if (pressed_once(GLFW_KEY_F5)) pager.go(0);

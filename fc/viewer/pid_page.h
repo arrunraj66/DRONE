@@ -206,6 +206,8 @@ inline void pid_response_panel(PidUi& u, double now, float screen_w, float left_
     ImGui::TextColored(k.amber, "%s", a == 0 ? "ROLL" : "PITCH");
     ImGui::SameLine();
     ImGui::TextDisabled("amber = what the loop wanted,  cyan = what the drone did");
+    // the graphs shrink on a short window so the GAIN PROFILES panel under them still fits
+    const float ph = std::max(110.0f * sc, std::min(190.0f * sc, (ImGui::GetIO().DisplaySize.y - 442.0f * sc) / 2));
     const double step = std::max(2.0, (double)u.step_deg);
     double top_ang = 0, top_rate = 0;                                  // the biggest numbers in the last 8 s, so a wild response is not cut off
     for (const PidPt& q : u.pts)
@@ -214,8 +216,8 @@ inline void pid_response_panel(PidUi& u, double now, float screen_w, float left_
             top_rate = std::max(top_rate, (double)std::max(std::fabs(q.wr[a]), std::fabs(q.rate[a])));
         }
     if (!u.pts.empty()) {
-        pid_plot("angle", u, &u.pts[0].cmd[a], &u.pts[0].ang[a], now, 8, std::max({12.0, 1.5 * step, 1.15 * top_ang}), "deg", "asked", "real", 190 * sc);
-        pid_plot("turning rate", u, &u.pts[0].wr[a], &u.pts[0].rate[a], now, 8, std::max({60.0, 6.0 * step, 1.15 * top_rate}), "deg/s", "wanted", "real", 190 * sc);
+        pid_plot("angle", u, &u.pts[0].cmd[a], &u.pts[0].ang[a], now, 8, std::max({12.0, 1.5 * step, 1.15 * top_ang}), "deg", "asked", "real", ph);
+        pid_plot("turning rate", u, &u.pts[0].wr[a], &u.pts[0].rate[a], now, 8, std::max({60.0, 6.0 * step, 1.15 * top_rate}), "deg/s", "wanted", "real", ph);
     } else {
         ImGui::TextDisabled("waiting for the first numbers...");
     }
