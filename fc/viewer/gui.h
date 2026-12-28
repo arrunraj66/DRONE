@@ -33,6 +33,7 @@ struct Settings {
     float panel_opacity = 0.92f;    // how solid the glass panels are (0.55 .. 1)
     bool motion = true;             // page slides, scan line, pulsing lights
     bool shadows = true;            // soft shadow under every panel
+    bool sound = true;              // the alarm beeps (failsafe)
 };
 inline Settings& settings() { static Settings s;  return s; }
 struct Accent { const char* name;  float r, g, b; };

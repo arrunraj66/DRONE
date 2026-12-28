@@ -13,6 +13,7 @@
 #include <vector>
 #include "flight.h"
 #include "gui.h"
+#include "beep.h"
 #include "ui_kit.h"
 
 namespace gui {
@@ -105,8 +106,9 @@ inline void safety_tick(Flight& f, float dt) {
         s.alarm_text = f.failsafe_text() ? f.failsafe_text() : "failsafe";
         s.alarm = 1;  s.alarm_hold = 6;
         toast("FAILSAFE: " + s.alarm_text, Level::Error);
+        if (settings().sound) beep::alarm(ImGui::GetTime());
     }
-    if (s.alarm_hold > 0) s.alarm_hold -= dt;
+    if (s.alarm_hold > 0) { s.alarm_hold -= dt;  if (settings().sound) beep::alarm(ImGui::GetTime()); }       // keeps beeping (every 2.5 s) while the alarm shows
     else s.alarm = std::max(0.0f, s.alarm - dt * 0.5f);
     // low battery warning (once per crossing)
     static bool low = false;                 // must stay low for a second, so the first frames of a run cannot trigger it

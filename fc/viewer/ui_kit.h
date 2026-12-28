@@ -59,7 +59,7 @@ inline void settings_save() {
     if (!f) return;
     const Settings& s = settings();
     f << "# the look of the DRONE//CUBE viewer (written by the viewer: HELP page, INTERFACE panel)\n"
-      << "accent = " << s.accent << "\npanel_opacity = " << s.panel_opacity << "\nmotion = " << (s.motion ? 1 : 0) << "\nshadows = " << (s.shadows ? 1 : 0) << "\n";
+      << "accent = " << s.accent << "\npanel_opacity = " << s.panel_opacity << "\nmotion = " << (s.motion ? 1 : 0) << "\nshadows = " << (s.shadows ? 1 : 0) << "\nsound = " << (s.sound ? 1 : 0) << "\n";
 }
 inline void settings_load() {                     // a missing or damaged file just leaves the defaults
     const std::string p = settings_path();
@@ -78,6 +78,7 @@ inline void settings_load() {                     // a missing or damaged file j
         else if (k == "panel_opacity") s.panel_opacity = (float)std::min(1.0, std::max(0.55, d));
         else if (k == "motion") s.motion = d > 0.5;
         else if (k == "shadows") s.shadows = d > 0.5;
+        else if (k == "sound") s.sound = d > 0.5;
     }
 }
 
@@ -173,6 +174,7 @@ inline void settings_panel(float W) {
     changed = ImGui::SliderFloat("##op", &st.panel_opacity, 0.55f, 1.0f, "glass opacity  %.2f") || changed;
     changed = ImGui::Checkbox("Soft shadows under panels", &st.shadows) || changed;
     changed = ImGui::Checkbox("Animations (page slide, scan line, lights)", &st.motion) || changed;
+    changed = ImGui::Checkbox("Alarm sound on a failsafe", &st.sound) || changed;
     ImGui::Spacing();
     if (ImGui::Button("Restore defaults")) { st = Settings{};  changed = true;  toast("Interface restored to defaults", Level::Ok); }
     ImGui::SameLine();

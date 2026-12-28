@@ -902,7 +902,7 @@ int main(int argc, char** argv) {
             if (std::getenv("VIEWER_TOAST") && frames == 120) { gui::toast("Vehicle change refused: thrust below weight", gui::Level::Error);  gui::toast("Board connected: it is flying the drone", gui::Level::Ok); }
             if (const char* pq = std::getenv("VIEWER_PALETTE")) { if (frames == 100) { palette.open = true;  palette.focus = true;  std::snprintf(palette.query, sizeof palette.query, "%s", pq); } }
             if (std::getenv("VIEWER_ALARM") && frames == 120) { gui::safety().alarm_text = "LINK LOST - RETURNING HOME";  gui::safety().alarm = 1;  gui::safety().alarm_hold = 6; }
-            if (++frames == (go ? 112 : 150)) {
+            if (++frames == (go ? 112 : (std::getenv("VIEWER_FRAMES") ? std::atoi(std::getenv("VIEWER_FRAMES")) : 150))) {
                 std::vector<unsigned char> px((size_t)w * h * 3), flip((size_t)w * h * 3);
                 glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
                 for (int y = 0; y < h; ++y) std::memcpy(&flip[(size_t)y * w * 3], &px[(size_t)(h - 1 - y) * w * 3], (size_t)w * 3);
